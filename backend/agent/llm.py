@@ -33,7 +33,14 @@ class TextGenerator:
             if not config.get("OPENAI_BASE_URL") and not base.endswith("/v1"):
                 base += "/v1"
             api_key = config.get("OPENAI_API_KEY") or "ollama"
-            self.client = OpenAI(base_url=base, api_key=api_key, timeout=45.0, max_retries=0)
+            import httpx
+            self.client = OpenAI(
+                base_url=base,
+                api_key=api_key,
+                timeout=45.0,
+                max_retries=2,
+                http_client=httpx.Client(trust_env=False, timeout=45.0),
+            )
 
     def complete(self, system, query, *, max_tokens):
         messages = [
