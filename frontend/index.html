@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AirOps-Agent · 河南空气质量研判</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/dist/echarts.min.js" defer></script>
+  <script src="/static/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">AQ</span><span>AirOps-Agent</span></div>
+    <div class="region">河南省 · 18 城 · 2024 历史回放</div>
+    <div class="service"><i aria-hidden="true"></i><span id="service-status">连接中</span></div>
+  </header>
+  <main>
+    <div class="heading">
+      <p>空气质量监测</p>
+      <h1>河南空气质量研判</h1>
+    </div>
+    <div class="workspace">
+      <aside class="panel controls">
+        <h2>预设场景</h2>
+        <div id="scenarios" class="scenarios"></div>
+        <form id="query-form">
+          <label for="query">自由研判</label>
+          <textarea id="query" maxlength="1000" required placeholder="例如：预测洛阳 2024-12-20 08:00 未来 24 小时 PM2.5"></textarea>
+          <button type="submit" class="submit">运行研判 <span aria-hidden="true">↗</span></button>
+        </form>
+      </aside>
+      <section class="main-panel">
+        <article class="panel forecast">
+          <div class="panel-head">
+            <div><h2 id="forecast-title">PM2.5 预测曲线</h2><p id="forecast-subtitle">历史实测与逐小时预测 · µg/m³</p></div>
+            <span id="status" class="status" role="status">等待运行</span>
+          </div>
+          <div id="summary" class="metrics" hidden></div>
+          <div id="chart" role="img" aria-label="历史实测、模型预测和空气质量标准参考线"></div>
+          <p id="chart-note" class="chart-note">红线为 PM2.5 二级 24 小时平均限值。小时曲线用于趋势对照。</p>
+        </article>
+        <article class="panel briefing">
+          <div class="panel-head"><h2>研判简报</h2></div>
+          <div id="briefing" class="briefing-body"><p>选择预设场景，或输入城市与预测时段。</p></div>
+        </article>
+      </section>
+      <aside class="panel trace">
+        <div class="panel-head"><h2>透明轨迹</h2><span id="time-total"></span></div>
+        <div id="timeline" class="timeline"><p class="empty">模型路线、工具输出与条款依据将在运行后显示。</p></div>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

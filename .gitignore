@@ -1,0 +1,17 @@
+.venv/
+.venv-cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+data/2024年*.xlsx
+data/河南*.xlsx
+data/数据/
+data/processed/*.parquet
+artifacts/*.pkl
+*.db
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+data/cache/
+data/raw/openmeteo/

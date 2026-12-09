@@ -1,0 +1,369 @@
+"""Four-node orchestration over measured observations and deterministic tools."""
+from contextlib import closing
+from functools import wraps
+import json
+import math
+from pathlib import Path
+import re
+import sqlite3
+from time import perf_counter
+from typing import TypedDict
+from uuid import uuid4
+
+from langgraph.graph import END, START, StateGraph
+import pandas as pd
+
+from backend.agent.llm import TextGenerator, settings
+from backend.agent.scenarios import FAULTS, ROOT, inject_fault, load_events
+from backend.tools import AirQualityTools
+
+
+DATE_PATTERN = re.compile(
+    r"(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})(?:日)?"
+    r"(?:[ T]*(\d{1,2})(?::(\d{1,2})(?::\d{1,2})?|时))?"
+)
+HORIZON_PATTERN = re.compile(r"(\d+)\s*(?:小时|h\b)", re.IGNORECASE)
+OTHER_CITY_PATTERN = re.compile(r"北京|上海|广州|深圳|杭州|南京|武汉|成都|重庆|西安|济南|天津|石家庄|长沙|太原|合肥")
+THRESHOLD = 75
+NODE_NAMES = {
+    "intent": "意图与范围",
+    "health_and_route": "观测体检与模型路由",
+    "reflect": "残差复核与事件归因",
+    "synthesize": "预案检索与研判简报",
+}
+
+
+class State(TypedDict, total=False):
+    request: dict
+    response: dict
+    trace: list
+    observations: list
+    raw_forecast: list
+    residuals: list
+    long_residuals: list
+
+
+def chart_series(points):
+    return {
+        "timestamps": [point["timestamp"] for point in points],
+        "values": [point["pm25"] for point in points],
+        **({
+            "lower": [point["lower"] for point in points],
+            "upper": [point["upper"] for point in points],
+        } if points and "lower" in points[0] else {}),
+    }
+
+
+def route_next(state):
+    return "health_and_route" if state["response"]["status"] == "ok" else END
+
+
+def residual_window(points, as_of, hours):
+    values = [point["residual"] for point in points
+              if as_of - pd.Timedelta(hours=hours) < pd.Timestamp(point["timestamp"]) <= as_of]
+    return pd.Series(values, dtype=float)
+
+
+class AirOpsAgent:
+    def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None):
+        self.tools = AirQualityTools() if tools is None else tools
+        self.text = TextGenerator(offline_mock)
+        self.events = load_events() if events is None else events
+        self.trace_db = Path(trace_db or settings().get("AIROPS_TRACE_DB", ROOT / "artifacts/agent_trace.sqlite"))
+        self.trace_db.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.trace_db)) as conn, conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS analysis_trace "
+                "(trace_id TEXT PRIMARY KEY, created_at TEXT DEFAULT CURRENT_TIMESTAMP, response_json TEXT NOT NULL)"
+            )
+        frame = self.tools.frame
+        self.date_ranges = frame.groupby("city")["timestamp"].agg(["min", "max"]).to_dict("index")
+
+        graph = StateGraph(State)
+        graph.add_node("intent", self._record("intent", self._intent))
+        graph.add_node("health_and_route", self._record("health_and_route", self._route))
+        graph.add_node("reflect", self._record("reflect", self._reflect))
+        graph.add_node("synthesize", self._record("synthesize", self._synthesize))
+        graph.add_edge(START, "intent")
+        graph.add_conditional_edges("intent", route_next, {"health_and_route": "health_and_route", END: END})
+        graph.add_edge("health_and_route", "reflect")
+        graph.add_edge("reflect", "synthesize")
+        graph.add_edge("synthesize", END)
+        self.graph = graph.compile()
+
+    def _record(self, node, handler):
+        @wraps(handler)
+        def instrument(state):
+            calls = []
+
+            def invoke(name, **arguments):
+                started = perf_counter()
+                result = self.tools.execute(name, arguments)
+                calls.append({
+                    "name": name, "arguments": arguments, "result": result,
+                    "duration_ms": round((perf_counter() - started) * 1000, 3),
+                })
+                return result
+
+            start = perf_counter()
+            update, detail = handler(state, invoke)
+            entry = {
+                "node": node, "label": NODE_NAMES[node],
+                "duration_ms": round((perf_counter() - start) * 1000, 3),
+                "tools": calls, "tokens": detail.pop("tokens", 0), "detail": detail,
+            }
+            return {**update, "trace": [*state["trace"], entry]}
+
+        return instrument
+
+    def run(self, query, *, city=None, timestamp=None, hours=None, fault=None, fault_seed=2024, observations=None):
+        start = perf_counter()
+        state = self.graph.invoke({
+            "request": {
+                "query": query, "city": city, "timestamp": timestamp, "hours": hours,
+                "fault": fault, "fault_seed": fault_seed, "observations": observations,
+            },
+            "trace": [],
+        })
+        trace = state["trace"]
+        result = {
+            **state["response"], "trace": trace, "trace_id": str(uuid4()),
+            "tokens": sum(node["tokens"] for node in trace),
+            "duration_ms": round((perf_counter() - start) * 1000, 3),
+        }
+        payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        with closing(sqlite3.connect(self.trace_db)) as conn, conn:
+            conn.execute(
+                "INSERT INTO analysis_trace(trace_id,response_json) VALUES (?,?)",
+                (result["trace_id"], payload),
+            )
+        return result
+
+    def get_trace(self, trace_id):
+        with closing(sqlite3.connect(self.trace_db)) as conn:
+            row = conn.execute("SELECT response_json FROM analysis_trace WHERE trace_id=?", (trace_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _intent(self, state, _invoke):
+        request = state["request"]
+        query = request["query"]
+
+        def stop(status, message):
+            return {"response": {"status": status, "briefing": message}}, {"decision": status, "reason": message}
+
+        explicit_city = request.get("city")
+        targets = [name for name in self.date_ranges if name in query]
+        if explicit_city:
+            city = explicit_city.strip().removesuffix("市")
+        elif len(targets) > 1:
+            return stop("clarify", "识别到多个河南城市。请指定一座本次预测的目标城市。")
+        elif targets:
+            city = targets[0]
+        elif OTHER_CITY_PATTERN.search(query) or re.search(r"[\u4e00-\u9fff]{2,6}市", query):
+            return stop("refused", "该城市超出河南 18 城的观测覆盖范围。")
+        else:
+            return stop("clarify", "请指定一座河南城市，例如郑州、洛阳或安阳。")
+        if city not in self.date_ranges:
+            return stop("refused", "该城市超出河南 18 城的观测覆盖范围。")
+        date_range = self.date_ranges[city]
+        timestamp = request.get("timestamp")
+        match = DATE_PATTERN.search(query)
+        try:
+            if timestamp:
+                parsed = pd.Timestamp(timestamp)
+            elif match:
+                year, month, day, hour, minute = (int(part or 0) for part in match.groups())
+                parsed = pd.Timestamp(year=year, month=month, day=day, hour=hour, minute=minute)
+            else:
+                parsed = date_range["max"]
+        except (TypeError, ValueError):
+            return stop("clarify", "无法解析时刻。请提供有效的上海时区日期与小时，例如 2024-12-16 08:00。")
+        if pd.isna(parsed):
+            return stop("clarify", "请提供有效的预测起报时刻。")
+        if parsed.tzinfo is not None:
+            parsed = parsed.tz_convert("Asia/Shanghai").tz_localize(None)
+        parsed = parsed.floor("h")
+        if not date_range["min"] <= parsed <= date_range["max"]:
+            return stop("refused", f"{city}的观测范围为 {date_range['min']} 至 {date_range['max']}。")
+        horizon_match = HORIZON_PATTERN.search(query)
+        hours = request.get("hours")
+        if hours is None:
+            hours = int(horizon_match.group(1)) if horizon_match else 48 if "两天" in query else 24
+        if hours not in (24, 48):
+            return stop("clarify", "请选择未来 24 小时或 48 小时逐小时预测。")
+        fault = request.get("fault")
+        if fault and fault not in FAULTS:
+            return stop("clarify", "请选择支持的故障回放类型。")
+        observations = request.get("observations") or []
+        if fault:
+            synthetic = inject_fault(self.tools.frame, city, parsed, fault, request["fault_seed"])
+            observations = [*synthetic, *observations]
+        response = {
+            "status": "ok", "city": city, "timestamp": parsed.isoformat(), "hours": hours,
+            "fault": fault, "threshold": THRESHOLD, "history": None, "prediction": None,
+            "corrected": None,
+        }
+        return {"response": response, "observations": observations}, {
+            "city": city, "timestamp": parsed.isoformat(), "hours": hours,
+            "fault": fault, "override_count": len(observations),
+            "timestamp_defaulted": not timestamp and match is None,
+        }
+
+    def _route(self, state, invoke):
+        response = state["response"]
+        args = {"city": response["city"], "as_of": response["timestamp"]}
+        if state["observations"]:
+            args["observations"] = state["observations"]
+        health = invoke("inspect_data_health", **args)
+        if health["sensor_fault"]:
+            route = "sensor_cleaned"
+            args["faulty_timestamps"] = health["faulty_timestamps"]
+        else:
+            route = "robust" if health["missing_rate"] > 0.30 else "standard"
+        name = "predict_standard_model" if route == "standard" else "predict_missing_robust_model"
+        prediction = invoke(name, **args, horizon=response["hours"])
+        history = self.tools.get_history(
+            response["city"], response["timestamp"], hours=72, observations=state["observations"],
+        )
+        response = {
+            **response, "health": health, "route": route, "history": chart_series(history),
+            "prediction": chart_series(prediction["forecast"]),
+        }
+        return {
+            "response": response, "raw_forecast": prediction["forecast"],
+            "residuals": prediction["residuals"], "long_residuals": prediction["long_residuals"],
+        }, {"route": route, "reason": health["reasons"]}
+
+    def _reflect(self, state, invoke):
+        response = state["response"]
+        as_of = pd.Timestamp(response["timestamp"])
+        recent = residual_window(state["residuals"], as_of, 6)
+        short = residual_window(state["residuals"], as_of, 24)
+        sustained = residual_window(state["long_residuals"], as_of, 24)
+        median = float(sustained.median()) if len(sustained) else 0.0
+        short_median = float(short.median()) if len(short) else 0.0
+        triggered = bool(len(recent) and recent.abs().max() >= 25) or abs(median) >= 15
+        consistency = float((sustained * median > 0).mean()) if len(sustained) else 0.0
+        short_consistency = float((short * short_median > 0).mean()) if len(short) else 0.0
+        # Agreement across lead times filters day-ahead misses absorbed by fresh observations.
+        drift = (
+            len(sustained) >= 16 and abs(median) >= 15 and consistency >= 0.70
+            and len(short) >= 16 and abs(short_median) >= 3 and short_consistency >= 0.75
+            and short_median * median > 0
+        )
+        reflection = {
+            "classification": "none", "reason": "近期观测残差未达到持续偏移或事件复核条件。",
+            "recent_residual_count": len(recent), "sustained_residual_count": len(sustained),
+            "median_residual": median, "sign_consistency": consistency, "drift_residual_lead_hours": 24,
+            "one_hour_median_residual": short_median, "one_hour_sign_consistency": short_consistency,
+        }
+        corrected = None
+        if response["health"]["sensor_fault"]:
+            reflection.update(classification="sensor_fault", reason="体检识别到目标站孤立异常，已隔离异常时点。")
+        elif triggered:
+            matched_event = next((
+                event for event in self.events
+                if response["city"] in event["cities"]
+                and pd.Timestamp(event["peak_time"]) <= as_of
+                and pd.Timestamp(event["end"]) >= as_of - pd.Timedelta(hours=6)
+            ), None)
+            transport_args = {"city": response["city"], "as_of": response["timestamp"]}
+            if state["observations"]:
+                transport_args["observations"] = state["observations"]
+            transport = invoke("trace_upstream_transport", **transport_args)
+            reflection["transport"] = transport
+            if matched_event:
+                trigger = float(recent.median()) if len(recent) else median
+                bound = min(30.0, abs(trigger) * 0.5)
+                reflection.update(
+                    classification="external_event",
+                    reason="近期残差异常与实测突增时段重叠，成因仍需独立证据核实。",
+                    event={
+                        "id": matched_event["id"], "peak_time": matched_event["peak_time"],
+                        "type": matched_event["type"],
+                    },
+                    correction_range=[round(-bound, 2), round(bound, 2)],
+                )
+                corrected = []
+                for offset, point in enumerate(state["raw_forecast"], start=1):
+                    change = math.copysign(bound, trigger) * math.exp(-offset / 6)
+                    adjusted = {k: round(max(0.0, point[k] + change), 2) for k in ("pm25", "lower", "upper")}
+                    corrected.append({**point, **adjusted})
+            elif drift:
+                calibration = invoke(
+                    "calibrate_online_drift", forecast=state["raw_forecast"], residuals=state["residuals"]
+                )
+                accepted = calibration["after_mae"] < calibration["before_mae"]
+                corrected = calibration["forecast"] if accepted else None
+                reflection.update(
+                    classification="drift", reason="近期 1 小时与 24 小时提前量残差持续同向偏移，提示可能存在漂移。",
+                    calibration={key: value for key, value in calibration.items() if key != "forecast"},
+                    calibration_applied=accepted,
+                )
+            else:
+                reflection["reason"] = "已复核短时残差异常和上游风场，归因证据不足。"
+        response = {**response, "reflection": reflection, "corrected": chart_series(corrected) if corrected else None}
+        return {"response": response}, {
+            "classification": reflection["classification"], "reason": reflection["reason"],
+            "median_residual": median, "sign_consistency": consistency,
+            "one_hour_median_residual": short_median, "one_hour_sign_consistency": short_consistency,
+        }
+
+    def _synthesize(self, state, invoke):
+        response = state["response"]
+        values = (response["corrected"] or response["prediction"])["values"]
+        quarantined = set(response["health"]["faulty_timestamps"])
+        history = [
+            None if timestamp in quarantined else value
+            for timestamp, value in zip(response["history"]["timestamps"][-23:], response["history"]["values"][-23:])
+        ]
+        daily = pd.Series([*history, *values], dtype=float).rolling(window=24, min_periods=24).mean().tail(len(values))
+        valid_daily = daily.dropna()
+        daily_peak = float(valid_daily.max()) if len(valid_daily) else None
+        consecutive = maximum = 0
+        for value in daily:
+            consecutive = consecutive + 1 if value > THRESHOLD else 0
+            maximum = max(maximum, consecutive)
+        daily_pm25 = [
+            round(sum(values[start:start + 24]) / 24, 2)
+            for start in range(0, len(values), 24)
+        ]
+        args = {
+            "query": f"{state['request']['query']} PM2.5 二级 24小时平均 AQI 预警 工业源 移动源 扬尘",
+            **({"peak": round(daily_peak, 2)} if daily_peak is not None else {}),
+            "duration_hours": maximum,
+            "daily_pm25": daily_pm25,
+        }
+        policies = invoke("search_emergency_plan", **args)
+        classification = response["reflection"]["classification"]
+        intro, tokens, mode = self.text.introduction(classification)
+        lines = [
+            f"## {response['city']}未来 {response['hours']} 小时 PM2.5 研判",
+            intro, "",
+            f"- 回放起报时刻为 {response['timestamp'].replace('T', ' ')}（北京时间）。",
+            f"- 模型预测小时峰值为 **{max(values):.1f} µg/m³**。"
+            + (f"预测窗口内滚动 24 小时均值峰值为 **{daily_peak:.1f} µg/m³**。"
+               if daily_peak is not None else "可用观测不足以计算滚动 24 小时均值。"),
+            f"- 近窗观测缺失率为 **{response['health']['missing_rate']:.1%}**。"
+            f"{response['reflection']['reason']}",
+        ]
+        if not response["reflection"]["recent_residual_count"]:
+            lines.append("- 起报前六小时缺少可用于计算残差的有效本站观测，无法依据近期残差归因。")
+        if response["reflection"].get("calibration"):
+            calibration = response["reflection"]["calibration"]
+            before = calibration.get("before_mae")
+            after = calibration.get("after_mae")
+            if before is not None and after is not None:
+                action = "已采用校准曲线。" if response["reflection"]["calibration_applied"] else "沿用基线预测。"
+                lines.append(f"- 近期提前 1 小时逐点回测 MAE 从 {before:.2f} 变为 {after:.2f} µg/m³。{action}")
+        lines.extend(["", "### 预案与法规依据", policies["basis"]])
+        if not policies["covered"]:
+            lines.append("预案库未覆盖本次检索。")
+        elif policies["warning_level"] is None:
+            lines.append("当前仅提供 PM2.5 筛查，正式预警需全污染物 AQI。")
+        for item in policies["matches"]:
+            lines.append(f"- {item['title']}。{item['excerpt']} {item['clause']}")
+        return {"response": {**response, "policies": policies, "briefing": "\n".join(lines)}}, {
+            "warning_level": policies["warning_level"], "covered": policies["covered"],
+            "llm_mode": mode, "tokens": tokens,
+        }
