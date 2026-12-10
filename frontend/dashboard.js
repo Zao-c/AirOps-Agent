@@ -1,31 +1,54 @@
-const labels = {
-  standard: "常规模型",
-  robust: "高缺失鲁棒模型",
-  sensor_cleaned: "隔离后走鲁棒模型",
+const routes = {
+  standard: ["常规", "good"],
+  robust: ["高缺失鲁棒", "fair"],
+  sensor_cleaned: ["故障清洗", "moderate"],
+};
+
+const classifications = {
   none: "未归因",
   external_event: "突发外部事件",
   sensor_fault: "传感器故障",
   drift: "持续漂移",
 };
 
-const colors = {
-  history: "#2a647c",
-  baseline: "#2c9d82",
-  corrected: "#824b9b",
-  limit: "#ba3e44",
+const scenarioTones = {
+  standard: "good",
+  "high-missing": "fair",
+  "external-event": "light",
+  "sensor-fault": "moderate",
+  "out-of-scope": "heavy",
 };
 
-const chart = echarts.init(document.querySelector("#chart"));
-const scenarioList = document.querySelector("#scenarios");
-const form = document.querySelector("#query-form");
-const status = document.querySelector("#status");
-const service = document.querySelector("#service-status");
+const warningTones = { 黄色: "fair", 橙色: "light", 红色: "moderate", 未达到: "good" };
+const colors = { history: "#e0ecff", baseline: "#55dce9", corrected: "#fbbf77", limit: "#fb717a" };
+const mono = '"JetBrains Mono", Consolas, monospace';
+const find = id => document.getElementById(id);
+const chart = echarts.init(find("chart"));
+const scenarioList = find("scenarios");
+const form = find("query-form");
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
   if (value !== undefined) node.textContent = value;
   if (className) node.className = className;
   return node;
+}
+
+function setText(id, value, tone = "") {
+  const node = find(id);
+  node.textContent = value;
+  node.dataset.tone = tone;
+}
+
+function formatTime(timestamp, short = false) {
+  return timestamp ? timestamp.slice(short ? 5 : 0, 16).replace("T", " ") : "—";
+}
+
+function appendReadings(node, text) {
+  const reading = /(\b(?:MAE|PM2\.5)\b|\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?|\d+(?:\.\d+)?(?:\s*µg\/m³|%|\s*ms)|\d+\.\d+)/g;
+  text.split(reading).forEach((part, index) => {
+    node.append(index % 2 ? element("span", part, "mono") : document.createTextNode(part));
+  });
 }
 
 async function request(path, options) {
@@ -37,61 +60,156 @@ async function request(path, options) {
   return payload;
 }
 
-function setStatus(message, kind = "normal") {
-  status.textContent = message;
-  status.dataset.kind = kind;
+function updateSituation(result) {
+  const ok = result.status === "ok";
+  const forecast = ok ? (result.corrected || result.prediction) : null;
+  const last = ok ? result.history.values.findLastIndex(value => value != null) : -1;
+  const latestTime = result.history?.timestamps[last];
+  const flagged = result.health?.faulty_timestamps.includes(latestTime);
+  const peak = forecast ? Math.max(...forecast.values) : null;
+  const [route, tone] = routes[result.route] || ["—", ""];
+  const warning = result.policies?.warning_level;
+  const screening = result.policies?.pm25_iaqi_screening || [];
+
+  setText("city", result.city || "—");
+  setText("issued", ok ? `起报 ${formatTime(result.timestamp)}` : "—");
+  setText("observed", last >= 0 ? result.history.values[last].toFixed(1) : "—", flagged ? "moderate" : "");
+  setText("observed-time", last >= 0 ? `${formatTime(latestTime)}${flagged ? " · 故障" : ""}` : "—");
+  setText("peak-label", `${result.hours || 48}h 预测峰值`);
+  setText("peak", peak?.toFixed(1) ?? "—");
+  setText("peak-time", forecast ? formatTime(forecast.timestamps[forecast.values.indexOf(peak)]) : "—");
+  setText("route", route, tone);
+  find("missing").replaceChildren(...(ok ? [
+    "近窗缺失率 ", element("span", `${(result.health.missing_rate * 100).toFixed(1)}%`, "mono"),
+  ] : ["—"]));
+  setText("warning", warning ? (warning === "未达到" ? warning : `${warning}预警`)
+    : ok ? "待分级" : "—", warningTones[warning]);
+  const index = screening.length ? Math.max(...screening) : null;
+  const level = [50, 100, 150, 200, 300, Infinity].findIndex(limit => index <= limit);
+  find("screening").replaceChildren(...(index == null ? ["—"] : [
+    "PM2.5 单项筛查 ", element("span", `IAQI ${index}`, `mono screening-index level-${level}`),
+  ]));
 }
 
 function updateChart(result) {
   const history = result?.history;
   const baseline = result?.prediction;
   const corrected = result?.corrected;
-  const times = [...(history?.timestamps || []), ...(baseline?.timestamps || [])];
-  const displayTimes = times.map(value => value.slice(5, 16).replace("T", " "));
-  const emptyHistory = (history?.timestamps || []).map(() => null);
-  const chartSeries = [];
-  const tooltips = data => {
-    const visible = data.filter(point => point.value != null && point.seriesName);
-    return visible.length ? [
-      visible[0].axisValue,
-      ...visible.map(point => `${point.marker}${point.seriesName}：${Number(point.value).toFixed(1)} µg/m³`)
-    ].join("<br>") : "";
-  };
+  const faults = new Set(result?.health?.faulty_timestamps);
+  const fullTimes = [...(history?.timestamps || []), ...(baseline?.timestamps || [])];
+  const times = fullTimes.map(value => formatTime(value, true));
+  const series = [];
+  const faultValues = new Map();
+
   if (baseline) {
+    const padding = history.timestamps.map(() => null);
+    const measurements = history.values.map((value, index) => faults.has(history.timestamps[index]) ? null : value);
     const bounds = corrected || baseline;
     const spread = bounds.upper.map((upper, index) => upper - bounds.lower[index]);
-    chartSeries.push(
-      { type: "line", data: [...emptyHistory, ...bounds.lower], stack: "interval", silent: true,
-        symbol: "none", lineStyle: { opacity: 0 }, tooltip: { show: false } },
-      { type: "line", data: [...emptyHistory, ...spread], stack: "interval", silent: true,
-        symbol: "none", lineStyle: { opacity: 0 }, areaStyle: { color: "#bee7da", opacity: 0.34 },
-        tooltip: { show: false } }
-    );
-    const line = (name, data, color, dash = "solid") => ({
-      name, type: "line", data, symbol: "none", connectNulls: false,
-      lineStyle: { width: 2.2, color, type: dash }, itemStyle: { color }
+    const largest = Math.max(result.threshold, ...measurements, ...bounds.upper, ...baseline.values);
+    const cap = Math.ceil(largest / 25) * 25;
+    const faultPoints = [];
+    history.values.forEach((value, index) => {
+      if (!faults.has(history.timestamps[index]) || value == null) return;
+      faultValues.set(index, value);
+      faultPoints.push([index, Math.min(value, cap)]);
     });
-    chartSeries.push(
-      line("历史实测", history.values, colors.history),
-      line("基线预测", [...emptyHistory, ...baseline.values], colors.baseline),
+
+    const band = (name, values) => ({
+      name, type: "line", data: [...padding, ...values], stack: "prediction-range",
+      silent: true, symbol: "none", lineStyle: { opacity: 0 }, z: 1,
+    });
+    const line = (name, values, color, width, type = "solid", z = 3) => ({
+      name, type: "line", data: values, symbol: "none", connectNulls: false, z,
+      lineStyle: { color, width, type }, itemStyle: { color },
+    });
+    series.push(
+      band("区间下界", bounds.lower),
+      { ...band("区间宽度", spread), areaStyle: { color: corrected ? "#fbbf77" : colors.baseline, opacity: .16 } },
+      line("历史实测", measurements, colors.history, 1.8),
     );
+    const limit = line("二级日均参考", times.map(() => result.threshold), colors.limit, 1.5, "dashed", 2);
+    series.push({
+      ...limit, silent: true,
+      lineStyle: { ...limit.lineStyle, shadowBlur: 8, shadowColor: "#ef4444" },
+    });
+    series.push({
+      ...line("基线预测", [...padding, ...baseline.values], colors.baseline, 2, corrected ? "dashed" : "solid"),
+      markArea: {
+        silent: true, itemStyle: { color: "rgba(87,165,207,.06)" },
+        label: { show: false },
+        data: [[{ xAxis: padding.length }, { xAxis: times.length - 1 }]],
+      },
+    });
     if (corrected) {
-      chartSeries.push(line("反思校准 / 修正", [...emptyHistory, ...corrected.values], colors.corrected));
+      series.push(line("校准预测", [...padding, ...corrected.values], colors.corrected, 2.5, "solid", 4));
     }
-    chartSeries.push(line("二级 24 小时限值", times.map(() => result.threshold), colors.limit, "dashed"));
+    if (faultPoints.length) {
+      series.push({
+        name: "故障观测", type: "scatter", data: faultPoints, symbol: "circle", symbolSize: 15, z: 6,
+        itemStyle: { color: "#341d2b", borderColor: colors.limit, borderWidth: 2.5, opacity: 1 },
+        label: { show: true, color: "#ffaab0", position: "top", fontFamily: mono, fontSize: 11,
+          formatter: ({ value: [index, plotted] }) => {
+            const value = faultValues.get(index);
+            return `${value.toFixed(1)}${value > plotted ? " ↑" : ""}`;
+          } },
+      });
+    }
   }
+
+  const hasClippedFault = series.some(item => item.type === "scatter"
+    && item.data.some(([index, value]) => faultValues.get(index) > value));
+  find("chart-legend").hidden = !baseline;
+  find("corrected-key").hidden = !corrected;
+  find("fault-key").hidden = !faultValues.size;
+  const note = find("chart-note");
+  note.replaceChildren();
+  appendReadings(note, "红虚线为 GB 3095—2012 二级日均限值 75 µg/m³，小时曲线用于趋势对照。"
+    + (hasClippedFault ? " 超出图示范围的故障点以 ↑ 标示，旁注为原始读数。" : ""));
+
+  const axisLabel = { color: "#9aacc3", fontFamily: mono, fontSize: 11 };
   chart.setOption({
-    textStyle: { fontFamily: '"Microsoft YaHei", "PingFang SC", sans-serif' },
-    legend: { data: chartSeries.map(series => series.name).filter(Boolean), top: 8, textStyle: { fontSize: 11 } },
-    grid: { top: 50, left: 52, right: 18, bottom: 49 },
-    xAxis: { type: "category", data: displayTimes, boundaryGap: false, axisLabel: { color: "#516674" } },
-    yAxis: { type: "value", min: 0, axisLabel: { color: "#516674" }, splitLine: { lineStyle: { color: "#e0e9eb" } } },
-    tooltip: { trigger: "axis", formatter: tooltips, confine: true },
-    dataZoom: baseline ? [{ type: "inside" }, { type: "slider", bottom: 8, height: 16, brushSelect: false }] : [],
+    animation: false,
+    textStyle: { fontFamily: '"Microsoft YaHei", sans-serif' },
+    grid: { top: 35, left: 52, right: 22, bottom: 55 },
+    xAxis: {
+      type: "category", data: times, boundaryGap: false,
+      axisLabel: { ...axisLabel, hideOverlap: true, alignMinLabel: "left", alignMaxLabel: "right" },
+      axisLine: { lineStyle: { color: "#34465e" } }, axisTick: { show: false },
+    },
+    yAxis: {
+      type: "value", min: 0, name: baseline ? "µg/m³" : "", nameGap: 13,
+      nameTextStyle: axisLabel, axisLabel, splitLine: { lineStyle: { color: "#25344a", type: "dashed" } },
+    },
+    tooltip: {
+      trigger: "axis", renderMode: "richText", confine: true, backgroundColor: "#111c2d",
+      borderColor: "#415674", textStyle: { color: "#e0ecff", fontFamily: mono },
+      axisPointer: { lineStyle: { color: "#7692a9", type: "dashed" } },
+      formatter: points => {
+        const index = times.indexOf(points[0]?.axisValue);
+        const names = ["历史实测", "基线预测", "校准预测"];
+        const rows = points.filter(point => names.includes(point.seriesName) && point.value != null)
+          .map(point => `${point.seriesName}  ${point.value.toFixed(1)} µg/m³`);
+        const fault = faultValues.get(index);
+        if (fault != null) rows.push(`故障观测  ${fault.toFixed(1)} µg/m³`);
+        if (baseline && index >= history.timestamps.length) {
+          const offset = index - history.timestamps.length;
+          const { lower, upper } = corrected || baseline;
+          rows.push(`预测区间  ${lower[offset].toFixed(1)}–${upper[offset].toFixed(1)} µg/m³`);
+        }
+        return rows.length ? [formatTime(fullTimes[index]), ...rows].join("\n") : "";
+      },
+    },
+    dataZoom: baseline ? [
+      { type: "inside", zoomOnMouseWheel: "ctrl", moveOnMouseWheel: false },
+      { type: "slider", left: 52, right: 22, bottom: 12, height: 17, brushSelect: false,
+        borderColor: "#334760", backgroundColor: "#0b1424", fillerColor: "rgba(74,152,181,.25)",
+        handleStyle: { color: "#6cb3c5", borderColor: "#284a65" }, textStyle: axisLabel },
+    ] : [],
     graphic: baseline ? [] : [{
-      type: "text", left: "center", top: "middle", style: { text: "等待预测数据", fill: "#516674", fontSize: 13 }
+      type: "text", left: "center", top: "middle", style: { text: "暂无预测曲线", fill: "#9aacc3", fontSize: 13 },
     }],
-    series: chartSeries,
+    series,
   }, { notMerge: true });
 }
 
@@ -99,139 +217,183 @@ function appendMarkup(node, text, sources) {
   const tokens = text.split(/(\*\*[^*]+\*\*|\[(?:GB3095|HJ633|河南预案)-§[^\]]+\])/g);
   for (const token of tokens) {
     if (token.startsWith("**")) {
-      node.append(element("strong", token.slice(2, -2)));
+      const strong = element("strong");
+      appendReadings(strong, token.slice(2, -2));
+      node.append(strong);
     } else if (token.startsWith("[") && token.includes("§")) {
-      const url = sources.get(token);
-      const citation = element(url ? "a" : "span", token, "citation");
-      if (url) {
-        citation.href = url;
+      const source = sources.get(token);
+      const citation = element(source?.source ? "a" : "span", token.slice(1, -1), "citation");
+      citation.title = source?.title || token;
+      if (source?.source) {
+        citation.href = source.source;
         citation.target = "_blank";
         citation.rel = "noopener noreferrer";
       }
       node.append(citation);
     } else {
-      node.append(document.createTextNode(token));
+      appendReadings(node, token);
     }
   }
 }
 
 function updateBriefing(result) {
-  const container = document.querySelector("#briefing");
-  const sources = new Map((result.policies?.matches || []).map(match => [match.clause, match.source]));
+  const container = find("briefing");
+  const sources = new Map((result.policies?.matches || []).map(match => [match.clause, match]));
   container.replaceChildren();
+  let section = container;
   let list = null;
   for (const line of result.briefing.split("\n")) {
     if (line.startsWith("- ")) {
       if (!list) {
         list = element("ul");
-        container.append(list);
+        section.append(list);
       }
       const item = element("li");
       appendMarkup(item, line.slice(2), sources);
       list.append(item);
     } else {
       list = null;
-      if (line.startsWith("#")) container.append(element("h3", line.replace(/^#+\s*/, "")));
-      else if (line) container.append(element("p", line));
+      if (line.startsWith("### ") && sources.size) {
+        const badges = element("div", undefined, "clause-cards");
+        for (const clause of sources.keys()) appendMarkup(badges, clause, sources);
+        section = element("details", undefined, "policy-detail");
+        section.append(element("summary", line.slice(4)));
+        container.append(badges, section);
+      } else if (line) {
+        const heading = line.startsWith("#");
+        const block = element(heading ? "h3" : "p");
+        appendMarkup(block, line.replace(/^#+\s*/, ""), sources);
+        section.append(block);
+      }
     }
   }
 }
 
 function updateTrace(result) {
-  const timeline = document.querySelector("#timeline");
-  document.querySelector("#time-total").textContent = `${result.duration_ms.toFixed(0)} ms · ${result.tokens} token`;
+  const timeline = find("timeline");
+  setText("time-total", `${result.duration_ms.toFixed(0)} ms · ${result.tokens} token`);
   timeline.replaceChildren();
+  find("trace-empty").hidden = result.trace.length > 0;
   for (const node of result.trace) {
-    const step = element("details");
-    const context = node.detail.route || node.detail.classification;
-    step.append(
-      element("summary", context ? `${node.label} · ${labels[context]}` : node.label),
-      element("div", `${node.duration_ms.toFixed(1)} ms · ${node.tokens} token`, "trace-time"),
-      element("pre", JSON.stringify(node.detail, null, 2))
-    );
-    for (const call of node.tools) {
-      const tool = element("details", undefined, "tool");
-      tool.append(
-        element("summary", call.name),
-        element("pre", JSON.stringify({ 输入: call.arguments, 输出: call.result, 耗时毫秒: call.duration_ms }, null, 2))
-      );
-      step.append(tool);
+    const step = element("li");
+    const card = element("article", undefined, "step-card");
+    const head = element("div", undefined, "step-head");
+    const detail = node.detail;
+    if (detail.decision) step.dataset.tone = "fair";
+    head.append(element("h3", node.label), element("span", `${node.duration_ms.toFixed(1)} ms`, "mono duration"));
+    card.append(head);
+
+    const context = [
+      detail.city,
+      routes[detail.route]?.[0],
+      classifications[detail.classification],
+      node.node === "synthesize" ? (detail.warning_level || (detail.covered ? "预案已匹配" : "预案未覆盖")) : "",
+      detail.decision === "refused" ? "超出覆盖" : detail.decision === "clarify" ? "需要澄清" : "",
+    ].filter(Boolean);
+    if (context.length || detail.timestamp) {
+      const tags = element("div", undefined, "step-context");
+      tags.append(...context.map(label => element("span", label, "tag")));
+      if (detail.timestamp) tags.append(element("time", formatTime(detail.timestamp), "tag mono"));
+      card.append(tags);
     }
+    if (detail.reason) {
+      const reason = element("p", undefined, "step-reason");
+      appendReadings(reason, Array.isArray(detail.reason) ? detail.reason.join(" · ") : detail.reason);
+      card.append(reason);
+    }
+
+    const raw = element("details");
+    const toolCount = node.tools.length ? ` · ${node.tools.length} 项工具` : "";
+    raw.append(element("summary", `原始数据${toolCount}`));
+    raw.addEventListener("toggle", () => {
+      if (!raw.open || raw.children.length > 1) return;
+      raw.append(element("pre", JSON.stringify({ ...detail, tokens: node.tokens }, null, 2)));
+      for (const call of node.tools) {
+        const tool = element("details", undefined, "tool");
+        tool.append(
+          element("summary", call.name, "mono"),
+          element("pre", JSON.stringify({ 输入: call.arguments, 输出: call.result, 耗时毫秒: call.duration_ms }, null, 2))
+        );
+        raw.append(tool);
+      }
+    });
+    card.append(raw);
+    step.append(card);
     timeline.append(step);
   }
 }
 
 function render(result) {
   const ok = result.status === "ok";
-  const summary = document.querySelector("#summary");
-  const heading = document.querySelector("#forecast-title");
-  const subtitle = document.querySelector("#forecast-subtitle");
-  summary.hidden = !ok;
-  heading.textContent = ok ? `${result.city} · PM2.5 预测曲线` : "PM2.5 预测曲线";
-  subtitle.textContent = ok
-    ? `起报 ${result.timestamp.replace("T", " ")} · ${result.hours} 小时 · µg/m³`
-    : "历史实测与逐小时预测 · µg/m³";
-  if (ok) {
-    const values = (result.corrected || result.prediction).values;
-    const metrics = [
-      ["预测小时峰值", `${Math.max(...values).toFixed(1)} µg/m³`],
-      ["近期缺失率", `${(result.health.missing_rate * 100).toFixed(1)}%`],
-      ["模型路线", labels[result.route]],
-    ];
-    summary.replaceChildren(...metrics.map(([key, value]) => {
-      const item = element("div", undefined, "metric");
-      item.append(element("span", key), element("strong", value));
-      return item;
-    }));
-  }
-  setStatus(ok ? "已完成" : result.status === "refused" ? "超出覆盖" : "需要澄清");
+  find("forecast-title").replaceChildren(...(ok ? [`${result.city} · `] : []),
+    element("span", "PM2.5", "mono"), "浓度趋势");
+  find("forecast-subtitle").replaceChildren("逐小时观测", ...(ok ? [
+    " / ", element("span", `${result.hours}h`, "mono"), " 预测",
+  ] : ["与预测"]));
+  setText("status", ok ? "研判完成" : result.status === "refused" ? "超出覆盖" : "需要澄清", ok ? "good" : "fair");
+  updateSituation(result);
   updateChart(result);
   updateBriefing(result);
   updateTrace(result);
 }
 
 async function run(path, body, button) {
-  const buttons = document.querySelectorAll("button");
+  const buttons = [...scenarioList.querySelectorAll("button"), form.querySelector("button")];
   buttons.forEach(item => item.disabled = true);
-  scenarioList.querySelectorAll(".scenario").forEach(item => {
-    item.setAttribute("aria-pressed", String(item === button));
-  });
-  setStatus("研判中");
+  setText("status", "研判中", "fair");
   try {
-    render(await request(path, {
+    const result = await request(path, {
       method: "POST",
       ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-    }));
+    });
+    render(result);
+    scenarioList.querySelectorAll(".scenario").forEach(item => {
+      item.setAttribute("aria-pressed", String(item === button));
+    });
   } catch (error) {
-    setStatus(error.message, "error");
+    setText("status", error.message, "moderate");
   } finally {
     buttons.forEach(item => item.disabled = false);
   }
 }
 
 async function initialize() {
+  const submit = form.querySelector("button");
+  submit.disabled = true;
   try {
     const [scenarios, health] = await Promise.all([request("/api/scenarios"), request("/api/health")]);
-    service.textContent = health.offline_mock ? "离线文本模式" : "在线文本模式";
+    setText("service-status", health.offline_mock ? "离线回放" : "服务在线", "good");
     for (const scenario of scenarios) {
       const button = element("button", undefined, "scenario");
       button.type = "button";
+      button.dataset.tone = scenarioTones[scenario.id] || "";
       button.setAttribute("aria-pressed", "false");
-      button.append(element("strong", scenario.title), element("span", scenario.description));
+      const description = element("span");
+      appendReadings(description, scenario.description);
+      button.append(element("strong", scenario.title), description);
       button.addEventListener("click", () => run(`/api/scenarios/${scenario.id}`, null, button));
       scenarioList.append(button);
     }
     if (scenarios.length) await run(`/api/scenarios/${scenarios[0].id}`, null, scenarioList.firstElementChild);
   } catch (error) {
-    setStatus(error.message, "error");
-    service.textContent = "连接异常";
+    setText("status", error.message, "moderate");
+    setText("service-status", "连接异常", "moderate");
+  } finally {
+    submit.disabled = false;
   }
 }
 
 form.addEventListener("submit", event => {
   event.preventDefault();
-  run("/api/analyze", { query: document.querySelector("#query").value.trim() });
+  const query = find("query");
+  if (!query.value.trim()) {
+    query.setCustomValidity("请输入研判指令。");
+    query.reportValidity();
+    return;
+  }
+  run("/api/analyze", { query: query.value.trim() });
 });
-new ResizeObserver(() => chart.resize()).observe(document.querySelector("#chart"));
+find("query").addEventListener("input", event => event.target.setCustomValidity(""));
+new ResizeObserver(() => chart.resize()).observe(find("chart"));
 updateChart(null);
 initialize();

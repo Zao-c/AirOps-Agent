@@ -3,50 +3,80 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AirOps-Agent · 河南空气质量研判</title>
+  <title>河南省空气质量研判 · AirOps-Agent</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/vendor/dist/echarts.min.js" defer></script>
   <script src="/static/dashboard.js" defer></script>
 </head>
 <body>
   <header class="masthead">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">AQ</span><span>AirOps-Agent</span></div>
-    <div class="region">河南省 · 18 城 · 2024 历史回放</div>
-    <div class="service"><i aria-hidden="true"></i><span id="service-status">连接中</span></div>
-  </header>
-  <main>
-    <div class="heading">
-      <p>空气质量监测</p>
-      <h1>河南空气质量研判</h1>
+    <div class="station">
+      <span class="station-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <div><p class="station-name">AirOps-Agent</p><h1>河南省空气质量研判</h1></div>
     </div>
+    <div class="mast-meta">
+      <span>历史回放 <time class="mono" datetime="2024">2024</time> / <span class="mono">18</span> 城</span>
+      <span id="service-status" class="signal" role="status">连接中</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="situation" aria-label="态势监测">
+      <dl class="kpis">
+        <div><dt>目标城市</dt><dd id="city">—</dd><dd id="issued" class="metric-note mono">—</dd></div>
+        <div><dt>最新实测 <span class="mono">PM2.5</span></dt><dd><span id="observed" class="mono">—</span> <small>µg/m³</small></dd><dd id="observed-time" class="metric-note mono">—</dd></div>
+        <div><dt id="peak-label">48h 预测峰值</dt><dd><span id="peak" class="mono">—</span> <small>µg/m³</small></dd><dd id="peak-time" class="metric-note mono">—</dd></div>
+        <div><dt>自动模型路由</dt><dd><span id="route" class="tag signal">—</span></dd><dd id="missing" class="metric-note">—</dd></div>
+        <div><dt>预警等级</dt><dd><span id="warning" class="tag signal">—</span></dd><dd id="screening" class="metric-note">—</dd></div>
+      </dl>
+    </section>
+
     <div class="workspace">
-      <aside class="panel controls">
-        <h2>预设场景</h2>
-        <div id="scenarios" class="scenarios"></div>
+      <aside class="panel controls" aria-labelledby="controls-title">
+        <div class="panel-head"><h2 id="controls-title">场景控制台</h2></div>
+        <div id="scenarios" class="scenarios" aria-label="预设回放"></div>
         <form id="query-form">
           <label for="query">自由研判</label>
-          <textarea id="query" maxlength="1000" required placeholder="例如：预测洛阳 2024-12-20 08:00 未来 24 小时 PM2.5"></textarea>
-          <button type="submit" class="submit">运行研判 <span aria-hidden="true">↗</span></button>
+          <textarea id="query" maxlength="1000" required placeholder="预测洛阳 2024-12-20 08:00 未来 24 小时 PM2.5"></textarea>
+          <button type="submit" class="submit">运行研判 <span aria-hidden="true">→</span></button>
         </form>
       </aside>
-      <section class="main-panel">
+
+      <section class="main-panel" aria-label="预测与研判">
         <article class="panel forecast">
           <div class="panel-head">
-            <div><h2 id="forecast-title">PM2.5 预测曲线</h2><p id="forecast-subtitle">历史实测与逐小时预测 · µg/m³</p></div>
-            <span id="status" class="status" role="status">等待运行</span>
+            <div><h2 id="forecast-title"><span class="mono">PM2.5</span> 浓度趋势</h2><p id="forecast-subtitle">逐小时观测与预测</p></div>
+            <span id="status" class="tag signal" role="status">等待运行</span>
           </div>
-          <div id="summary" class="metrics" hidden></div>
-          <div id="chart" role="img" aria-label="历史实测、模型预测和空气质量标准参考线"></div>
-          <p id="chart-note" class="chart-note">红线为 PM2.5 二级 24 小时平均限值。小时曲线用于趋势对照。</p>
+          <ul id="chart-legend" class="chart-legend" aria-label="图例" hidden>
+            <li><i class="key history"></i>历史实测</li>
+            <li><i class="key baseline"></i>基线预测</li>
+            <li id="corrected-key" hidden><i class="key corrected"></i>校准预测</li>
+            <li><i class="key interval"></i>预测区间</li>
+            <li id="fault-key" hidden><i class="key fault"></i>故障点</li>
+            <li><i class="key limit"></i><span class="mono">75</span> 日均参考</li>
+          </ul>
+          <div id="chart" role="img" aria-label="历史实测、模型预测与二级日均限值参考线"></div>
+          <p id="chart-note" class="chart-note">红虚线为 GB 3095—2012 二级日均限值 <span class="mono">75 µg/m³</span>，小时曲线用于趋势对照。</p>
         </article>
+
         <article class="panel briefing">
           <div class="panel-head"><h2>研判简报</h2></div>
           <div id="briefing" class="briefing-body"><p>选择预设场景，或输入城市与预测时段。</p></div>
         </article>
       </section>
-      <aside class="panel trace">
-        <div class="panel-head"><h2>透明轨迹</h2><span id="time-total"></span></div>
-        <div id="timeline" class="timeline"><p class="empty">模型路线、工具输出与条款依据将在运行后显示。</p></div>
+
+      <aside class="panel trace" aria-labelledby="trace-title">
+        <div class="panel-head"><h2 id="trace-title">推理轨迹</h2><span id="time-total" class="mono"></span></div>
+        <ol id="timeline" class="timeline"></ol>
+        <p id="trace-empty" class="empty">运行后显示各步骤的判断、工具和耗时。</p>
+        <div class="aqi-scale" aria-label="AQI 六级色标">
+          <p><span class="mono">AQI</span> 六级色标</p>
+          <ol>
+            <li class="level-0">优</li><li class="level-1">良</li><li class="level-2">轻度</li>
+            <li class="level-3">中度</li><li class="level-4">重度</li><li class="level-5">严重</li>
+          </ol>
+        </div>
       </aside>
     </div>
   </main>

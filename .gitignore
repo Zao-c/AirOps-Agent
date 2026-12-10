@@ -3,6 +3,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+pytest-of-*/
 .env
 data/2024年*.xlsx
 data/河南*.xlsx
