@@ -42,12 +42,13 @@ def clipped_prediction(estimator, features):
     return np.maximum(estimator.booster_.predict(features, num_threads=1), 0)
 
 
-def train(data_path=DATA_PATH, output_dir=ARTIFACTS, jobs=4):
+def train(data_path=DATA_PATH, output_dir=ARTIFACTS, jobs=4, *,
+          validation_start=TRAIN_END, testing_start=TEST_START):
     store = FeatureStore(data_path)
-    train_end = store.time_index(TRAIN_END)
-    test_start = store.time_index(TEST_START)
+    train_end = store.time_index(validation_start)
+    test_start = store.time_index(testing_start)
     output_dir.mkdir(parents=True, exist_ok=True)
-    metadata = {"validation_start": TRAIN_END, "testing_start": TEST_START, "models": {}}
+    metadata = {"validation_start": validation_start, "testing_start": testing_start, "models": {}}
     leads = np.arange(1, 49)
     for name, filename in MODEL_FILES.items():
         observations = store.pm25.copy()
@@ -83,7 +84,7 @@ def train(data_path=DATA_PATH, output_dir=ARTIFACTS, jobs=4):
         temporary = destination.with_suffix(".tmp")
         with temporary.open("wb") as stream:
             pickle.dump({"forecaster": forecaster, "one_step": one_step, "intervals": intervals,
-                         "validation_start": TRAIN_END, "testing_start": TEST_START,
+                         "validation_start": validation_start, "testing_start": testing_start,
                          "metadata": model_metadata}, stream, protocol=pickle.HIGHEST_PROTOCOL)
         temporary.replace(destination)
         print(f"{name}: {train_count:,} 条训练样本，{len(target):,} 条验证样本，"
