@@ -14,8 +14,9 @@ INTRODUCTIONS = (
 
 
 def settings():
-    file_settings = dotenv_values(ROOT / ".env", encoding="utf-8-sig")
-    return {**{key: value for key, value in file_settings.items() if value is not None}, **os.environ}
+    file_settings = {k: v for k, v in dotenv_values(ROOT / ".env", encoding="utf-8-sig").items() if v is not None}
+    merged = {**os.environ, **file_settings}
+    return merged
 
 
 class TextGenerator:
@@ -34,12 +35,13 @@ class TextGenerator:
                 base += "/v1"
             api_key = config.get("OPENAI_API_KEY") or "ollama"
             import httpx
+            is_local = any(h in base for h in ("localhost", "127.0.0.1", "0.0.0.0"))
             self.client = OpenAI(
                 base_url=base,
                 api_key=api_key,
                 timeout=45.0,
                 max_retries=2,
-                http_client=httpx.Client(trust_env=False, timeout=45.0),
+                http_client=httpx.Client(trust_env=(not is_local), timeout=45.0),
             )
 
     def complete(self, system, query, *, max_tokens):

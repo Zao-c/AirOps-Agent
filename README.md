@@ -104,3 +104,19 @@ python eval/run_rolling_backtest.py --offline-mock --output reports/local-rollin
 ```
 
 可从[特征构造](backend/models/features.py)、[按时间切分训练](backend/models/training.py)、[工具参数约束](backend/tools/schemas.py)和[接口测试](tests/test_agent.py)追踪一次预测。回放数据中的事件标签用于分析候选原因，不能替代独立的污染源调查。
+
+
+## 在线真模型模式（Google AI Studio / OpenAI 兼容接口）
+
+在仓库根目录创建已 gitignore 的 `.env` 即可从离线模板切换为在线真模型模式（已实测 Google AI Studio `gemini-3.5-flash-lite` 连通）：
+
+```env
+OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+OPENAI_API_KEY=your_api_key_here
+OPENAI_MODEL=gemini-3.5-flash-lite
+AIROPS_OFFLINE_MOCK=false
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
