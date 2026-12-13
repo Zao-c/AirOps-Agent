@@ -67,6 +67,7 @@ def train(data_path=DATA_PATH, output_dir=ARTIFACTS, jobs=4, *,
 
         features, target, validation_leads = training_rows(store, train_end, test_start, leads, 4, observations)
         residuals = target - clipped_prediction(forecaster, features)
+        # Empirical 90% prediction bands: validation residual quantiles by lead-time bucket.
         intervals = {}
         previous = 0
         for ceiling in LEAD_CEILINGS:

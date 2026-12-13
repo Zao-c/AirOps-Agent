@@ -83,6 +83,7 @@ class FeatureStore:
         target = self.first + pd.to_timedelta(as_of + leads, unit="h")
         hour_phase = target.hour * (2 * np.pi / 24)
         annual_phase = target.dayofyear * (2 * np.pi / 366)
+        # Forecast-weather archive is unavailable; carry the latest issue-time observation across lead times.
         weather = self.weather[as_of, city_ids]
         wind = np.radians(weather[:, 3])
         history_at = as_of[:, None] - np.arange(24)

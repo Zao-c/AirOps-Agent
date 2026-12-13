@@ -14,6 +14,7 @@ data/河南*.xlsx
 data/数据/
 data/processed/*.parquet
 artifacts/*.pkl
+artifacts/training_summary.json
 *.db
 *.sqlite
 *.sqlite-shm

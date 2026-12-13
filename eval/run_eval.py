@@ -57,6 +57,7 @@ class Case:
 
 
 def make_cases(events, test_start, test_end):
+    """Build controlled cases; event cases use the retrospective annual candidate catalogue."""
     cases = []
     for category, fixtures in REPLAYS.items():
         for index, (city, day) in enumerate(fixtures):
@@ -195,16 +196,18 @@ def write_report(path, agent, rows, guards, offline):
     metadata = agent.tools.metadata
     direct_mode = "离线文本替身" if offline else "OpenAI 兼容接口"
     lines = [
-        "# AirOps-Agent 2024 河南留出集评测", "",
+        "# AirOps-Agent 2024 河南留出集评测", "", "标准口径为 2024 年适用的 GB 3095-2012 / HJ 633-2012。", "",
         f"20 条预测用例，每类 4 条。模型验证起点为 {metadata['validation_start']}，"
         f"测试起点为 {metadata['testing_start']}。所有 MAE 以原始 PM2.5 实测为标签，单位 µg/m³。"
-        "缺失、故障和漂移仅注入截至预测起点的观测。两个模型组收到相同输入。",
+        "缺失、故障和漂移仅注入截至预测起点的观测。两个模型组收到相同输入。"
+        "未来提前量的气象特征使用起报时刻最近可用观测作为持久性输入。",
         "",
         "误报按预测后每个连续 24 小时窗口计算。实测至少 20 个有效小时，比较相同小时的预测均值与二级 24 小时限值。"
         "河南预案的正式预警条件按 AQI 及持续时间确定，超限误报指标只衡量 PM2.5。",
         "",
-        "实测突发候选来自数据扫描，利用截至历史预测起点的文本证据检验事件分支。"
-        "四条城次共享两个污染过程，归因标签是历史回放中的候选事件类别，缺少独立源清单或人为复核。"
+        "外部事件候选目录由完整 2024 年观测面板离线扫描，并按季度与冬季覆盖规则从全年候选集合中筛选。"
+        "四条城次共享两个污染过程；事件分支属于事后候选关联回放，不构成严格按起报时点滚动生成目录的在线事件发现评测。"
+        "事件类别缺少独立排放源清单与人工复核，相关指标衡量历史回放标签一致性。"
         "预案命中以有据引用预警分级条款 [河南预案-§3.2.1] 为准。",
         "",
         "## 预测对照", "",
@@ -228,8 +231,8 @@ def write_report(path, agent, rows, guards, offline):
         f"| 直答有数值覆盖率 | {ratio(issued, len(rows))} |",
         f"| 直答条款编号准确率 | {ratio(sum(len(r['direct_valid']) for r in rows), sum(len(r['direct_citations']) for r in rows))} |",
         f"| 直答有条款覆盖率 | {ratio(sum(bool(r['direct_citations']) for r in rows), len(rows))} |",
-        f"| 完整版路由准确率 | {ratio(sum(r['route_ok'] for r in rows), len(rows))} |",
-        f"| 完整版异常归因三分类准确率 | {ratio(sum(r['reflection_ok'] for r in reflection_rows), len(reflection_rows))} |",
+        f"| 受控场景路由命中率 | {ratio(sum(r['route_ok'] for r in rows), len(rows))} |",
+        f"| 异常三分类回放标签一致率 | {ratio(sum(r['reflection_ok'] for r in reflection_rows), len(reflection_rows))} |",
         f"| 完整版预案条款引用命中率 | {ratio(sum(r['policy_hit'] for r in rows), len(rows))} |",
         f"| 完整版引用有据率 | {ratio(sum(len(r['grounded']) for r in rows), sum(len(r['cited']) for r in rows))} |",
         f"| 完整版 Tool Schema 合法率 | {ratio(sum(r['legal'] for r in rows), sum(r['tools'] for r in rows))} |",
@@ -242,7 +245,7 @@ def write_report(path, agent, rows, guards, offline):
         lines.extend(["", "离线替身的 Token 为实际外部消耗（零），直答结果只描述替身行为。"
                       "配置推理地址后可用 `--online` 实测在线模型。"])
     if any(r["calibration"] for r in rows):
-        lines.extend(["", "在线校准使用近期逐点因果残差，前后 MAE 属于该历史校准窗口。"
+        lines.extend(["", "在线校准使用起报前逐点历史残差，前后 MAE 属于顺序回测的历史校准窗口。"
                       "预测 MAE 始终另用随后未修改的实测评估。", "",
                       "| 回放 | 校准前历史 MAE | 校准后历史 MAE |",
                       "|---|---:|---:|"])

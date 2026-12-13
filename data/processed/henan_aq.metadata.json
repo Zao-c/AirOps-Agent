@@ -120,7 +120,8 @@
     "supporting_city_rise_ug_m3": 40,
     "minimum_primary_rise_ug_m3": 55,
     "minimum_isolated_rise_ug_m3": 100,
-    "sampling": "Retain event-type examples, two events per quarter, and up to two December winter events; then retain strongest remaining surges until the catalogue contains 12 events."
+    "sampling": "Retain event-type examples, two events per quarter, and up to two December winter events; then retain strongest remaining surges until the catalogue contains 12 events.",
+    "catalogue_scope": "Retrospective full-year 2024 scan; quarterly and December selection uses the complete annual candidate set, not a rolling as-of catalogue."
   },
   "events": 12
 }
