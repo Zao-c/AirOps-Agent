@@ -1,122 +1,116 @@
 # AirOps-Agent
 
-[看板预览](#preview) · [快速启动](#quickstart) · [数据要求](#data) · [冬季滚动回测](reports/ROLLING_BACKTEST_REPORT.md) · [API 实现](backend/main.py)
+![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![FastAPI + LangGraph](https://img.shields.io/badge/Stack-FastAPI%20%2B%20LangGraph-009688)
+![LightGBM](https://img.shields.io/badge/ML-LightGBM%20%2B%20FAISS%20%2B%20BM25-4B8BBE)
 
-AirOps-Agent 用河南 18 城的历史观测回放 PM2.5 预测。给定城市和起报时间，系统先检查观测缺失和传感器异常，再生成未来 24 或 48 小时的逐小时预测、预测区间和相关预案条款。每次分析都保留可查询的执行轨迹。
-
-<a id="preview"></a>
+**面向多城大气污染研判的多模型自适应调度与事件反思型 Agent 系统**。
+基于 2024 年河南省 18 个地市逐小时空气质量与气象观测回放，系统先对输入站点执行数据体检与单站传感器故障诊断，再动态路由至最适配的预测模型，通过残差反思区分“传感器故障 / 突发外部事件 / 持续分布漂移”，最终结合国家标准与地方应急预案生成带条款溯源的研判简报。
 
 ![AirOps-Agent 空气质量研判看板](reports/airops-screen.png)
 
-> **适用范围**　仓库记录的是 2024 年历史回放。看板采用 [GB 3095—2012](data/policies/gb3095.md) 的二级 24 小时均值限值 75 µg/m³ 做筛查。单个小时超过这条线不能据此判定日均超标。正式预警还需核对 AQI、持续时间和当期有效的预案。
+---
 
-## 观测异常时，预测如何变化？
+## 系统架构
 
-以「预测郑州 2024-12-16 08:00 未来 48 小时 PM2.5 并匹配应急预案」为例，系统将起报时间视为可用观测的截止点。若同一时刻出现单站异常值，分析人员可以沿着 `trace_id` 查看哪些读数被隔离、采用了哪条预测路径，以及简报引用了哪些条款。
+```mermaid
+flowchart LR
+    Q[研判请求<br/>城市 · 起报时刻 · 24h/48h] --> N1[Node 1: 意图解析与范围护栏<br/>缺失澄清 · 越界拒答]
+    N1 --> N2[Node 2: 数据体检与多模型路由<br/>Standard LGBM / Robust Missing / Fault Clean]
+    N2 --> N3[Node 3: 残差反思与三分类归因<br/>传感器故障 · 突发事件 · 分布漂移校准]
+    N3 --> N4[Node 4: 预案 GroundedRAG<br/>FAISS + BM25 混合检索 · 强制条款引文]
+    N4 --> OUT[结构化研判简报 + SQLite 执行轨迹]
+```
 
-| 输入情况 | 处理方式 | 返回值 |
-| --- | --- | --- |
-| 常规观测 | 调用常规 LightGBM 模型 | `route: standard` |
-| 缺失率超过 30%，未判定单站故障 | 切换到缺失鲁棒模型 | `route: robust` |
-| 检出单站故障 | 隔离异常时刻，结合邻城信息预测 | `route: sensor_cleaned` |
-| 未指定城市或时长不受支持 | 提示补充输入 | `status: clarify` |
-| 城市或起报时间超出观测覆盖范围 | 停止预测并说明原因 | `status: refused` |
+---
 
-[LangGraph 工作流](backend/agent/graph.py)负责解析请求、选择工具、检查近期残差和组织简报。[预测工具](backend/tools/__init__.py)计算数值，[政策检索](backend/tools/policy.py)提供条款依据。离线模式使用本地文本模板，仍会执行数据检查、模型推理和检索。
+## 核心工程能力
 
-## 回测结果
+- **数据体检与确定性多模型路由**：根据起报截止时刻的观测质量自动切换模型分支——常规工况走多城时空 LightGBM（`standard`），高缺失（>30%）切至风向距离加权 IDW + 缺失鲁棒模型（`robust`），检出单站传感器卡死或超物理极限跳变则隔离异常点并结合邻城替代预测（`sensor_cleaned`）。严禁 LLM 编造或篡改工具返回的数值结果。
+- **残差反思与外部事件三分类闭环**：当近期实测残差超阈值时，联动上游风向传输梯度与历史突发事件记录，严格区分：① 单站传感器故障（隔离不改参数）、② 一次性突发外部事件（沙尘/烟花，保留解释不污染基座）、③ 持续分布漂移（触发滑动窗口因果残差校准并记录校准前后 MAE）。
+- **国标与预案 GroundedRAG**：采用 FAISS + `rank_bm25` 混合检索《GB 3095-2012》与《河南省重污染天气应急预案》，输出强制附带条款角标（如 `[GB3095-§4.2]`、`[河南预案-§3.2.1]`），并完整落盘节点耗时、工具入参/出参与 Token 轨迹至 SQLite。
 
-[冬季滚动回测](reports/ROLLING_BACKTEST_REPORT.md)在 2024 年 11–12 月设置了 8 个起报点，共 144 个城次。模型使用 1–9 月数据训练，10 月用于预验证和区间估计。下表按 3,264 个有实测标签的小时计算平均绝对误差（MAE），单位为 µg/m³，越低越好。
+---
 
-| 工况 | 常规 LightGBM | 动态路由与校准 |
-| --- | ---: | ---: |
-| 全部工况 | 25.05 | 21.09 |
-| 常规 | 17.47 | 17.47 |
-| 高缺失 | 18.23 | 18.17 |
-| 单站故障 | 36.58 | 18.21 |
-| 目标观测漂移 | 27.93 | 30.51 |
+## 实测基准
 
-误差改善主要来自单站故障场景。**持续漂移时误差反而增加**，需要单独评估校准策略。济源在测试期缺少 PM2.5 实测值，保留预测，但不计入误差统计。突发事件归因另见 [12 月留出评测](reports/EVAL_REPORT.md)，两份报告使用不同的采样方案。
+### 1. 冬季滚动回测（2024 年 11–12 月，8 起报点 × 18 城 = 3,264 小时，MAE µg/m³）
 
-<a id="quickstart"></a>
+| 工况 | 单一常规 LightGBM | 动态路由与校准（AirOps-Agent） | 误差变化 |
+| --- | ---: | ---: | --- |
+| **全部工况** | 25.05 | **21.09** | **↓15.8%** |
+| 常规工况 | 17.47 | 17.47 | 持平 |
+| 高缺失工况 | 18.23 | **18.17** | 稳健 |
+| **单站传感器故障** | 36.58 | **18.21** | **↓50.2%** |
+| 目标观测持续漂移（诚实边界） | 27.93 | 30.51 | 持续漂移策略仍需针对性优化 |
+
+### 2. 在线三臂对比（2024-12 留出集，20 场景 / 672 小时）
+
+| 维度 | 纯 LLM 直答 | 单一常规 LightGBM | AirOps-Agent 完整版 |
+| --- | ---: | ---: | ---: |
+| 整体 MAE / 故障场景 MAE（µg/m³） | 0/20 有效数值 | 36.15 / 55.67 | **27.54（↓23.8%）/ 22.51（↓59.6%）** |
+| 24h 超标误报窗口 | — | 13 / 28 | **8 / 28（↓38.5%）** |
+| 路由准确率 / 反思三分类准确率 | — | — | **20/20（100%）/ 11/12（91.7%）** |
+| 平均耗时 / 平均 Token | 3,746.8 ms / 851.6 tok | 22.3 ms / 0 | **438.6 ms / 66.0 tok（快 8.5×，Token ↓92.2%）** |
+
+完整评测见 [冬季滚动回测报告](reports/ROLLING_BACKTEST_REPORT.md) 与 [12 月留出评测报告](reports/EVAL_REPORT.md)。
+
+---
 
 ## 快速启动
 
-使用 Python 3.11。在没有原始工作簿的环境中，可以先执行两项独立测试并浏览接口定义。
+### 1. 安装与离线模式启动（无需外部 API 密钥）
 
 ```bash
 git clone https://github.com/Zao-c/AirOps-Agent.git
 cd AirOps-Agent
 python3.11 -m venv .venv
-source .venv/bin/activate
+# Linux/macOS: source .venv/bin/activate
+# Windows: .\.venv\Scripts\activate
 python -m pip install -r requirements.txt
+
+# 无原始数据工作簿时可先跑自包含测试并浏览接口与前端看板
 python -m pytest -q tests/test_openmeteo_cache.py tests/test_tools.py::test_calibration_scores_before_update
 python -m backend.main --offline-mock
 ```
 
-打开[看板](http://127.0.0.1:8000/)、[交互式 API 文档](http://127.0.0.1:8000/docs)或[工具定义](http://127.0.0.1:8000/api/tools)。**仓库未分发原始 Excel、处理后的 Parquet 和模型权重**。缺少观测面板时，`GET /api/health` 返回 503。准备好数据后还需要训练模型才能预测。
+访问：`http://127.0.0.1:8000/`（应急值班大屏）· `http://127.0.0.1:8000/docs`（OpenAPI 文档）。
 
-<a id="data"></a>
+### 2. 准备本地观测数据与训练模型
 
-## 准备数据和模型
-
-先按 Ctrl+C 停止服务。将有使用权限的三份工作簿放到以下路径，工作表名均为 `Sheet1`。字段含义和清洗规则见[预处理脚本](scripts/prepare_data.py)。
-
-| 相对路径 | 输入字段 |
-| --- | --- |
-| `data/2024年河南空气质量数据.xlsx` | `time`、`cityname`、`aqi`、`pm2_5`、`pm10`、`so2`、`no2`、`co`、`o3` |
-| `data/2024年河南气象数据.xlsx` | `time`、`cityname`、`temp`、`humi`、`pressure`、`windlevel`、`windangle`、`winddirection`、`rain` |
-| `data/数据/河南城市经纬度海拔数据.xlsx` | `cityname`、`latitude`、`longitude`、`altitude`，每座城市一行 |
+将拥有使用权限的三份 2024 年观测工作簿置于 `data/`（详见 [scripts/prepare_data.py](scripts/prepare_data.py)）后执行：
 
 ```bash
 python scripts/prepare_data.py
 python scripts/train_models.py
-python -m backend.main --offline-mock
-```
-
-预处理按北京时间对齐 18 城 × 8,784 小时，共 158,112 行。可对照[面板元数据](data/processed/henan_aq.metadata.json)核查覆盖范围。训练在 `artifacts/` 下生成 `standard_lgbm.pkl` 和 `robust_missing_model.pkl`。只加载自己训练或来源可信的模型文件。
-
-Windows 用户可在放好三份工作簿后按 [PowerShell 指南](DEMO_GUIDE.md)使用 `scripts/demo.ps1` 完成安装、训练和启动。
-
-## 调用预测接口
-
-服务运行时在另一个终端发送请求。显式传入起报时刻便于复现实验。
-
-```bash
-curl -sS http://127.0.0.1:8000/api/analyze \
-  -H 'Content-Type: application/json' \
-  -d '{"query":"预测郑州未来 48 小时 PM2.5 并匹配应急预案","city":"郑州","timestamp":"2024-12-16T08:00:00","hours":48}'
-```
-
-先检查 `status`。成功时查看 `route`、`reflection` 和 `trace`。用返回的 `trace_id` 请求 `GET /api/traces/{trace_id}`，可从本地 SQLite 读回本次结果。默认文件为 `artifacts/agent_trace.sqlite`，可通过 `AIROPS_TRACE_DB` 指定路径。
-
-- `GET /api/scenarios` 列出[预设场景](backend/agent/scenarios.py)。使用 `POST /api/scenarios/sensor-fault` 可回放[单站故障](reports/airops-fault.png)。
-- 如需模型撰写简报，参照 [.env.example](.env.example) 在本地配置 Ollama 或 OpenAI 兼容接口，使用 `python -m backend.main --online` 启动。不要提交 `.env` 或服务密钥。
-
-## 复现实验
-
-在观测面板和模型均可用后，执行完整测试与两组评测。滚动回测会单独训练模型，下面的命令将报告写入新文件，保留仓库中的对照结果。
-
-```bash
 python -m pytest -q
-python eval/run_eval.py --offline-mock --output reports/local-holdout.md
-python eval/run_rolling_backtest.py --offline-mock --output reports/local-rolling.md
 ```
 
-可从[特征构造](backend/models/features.py)、[按时间切分训练](backend/models/training.py)、[工具参数约束](backend/tools/schemas.py)和[接口测试](tests/test_agent.py)追踪一次预测。回放数据中的事件标签用于分析候选原因，不能替代独立的污染源调查。
+### 3. 启用在线模型撰写简报（OpenAI 兼容接口 / Ollama）
 
+参考 [.env.example](.env.example) 在根目录创建本地 `.env`（已 `.gitignore` 忽略），配置 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`OPENAI_MODEL` 并设置 `AIROPS_OFFLINE_MOCK=false`，执行 `python -m backend.main --online`。
 
-## 在线真模型模式（Google AI Studio / OpenAI 兼容接口）
+---
 
-在仓库根目录创建已 gitignore 的 `.env` 即可从离线模板切换为在线真模型模式（已实测 Google AI Studio `gemini-3.5-flash-lite` 连通）：
+## 项目结构
 
-```env
-OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
-OPENAI_API_KEY=your_api_key_here
-OPENAI_MODEL=gemini-3.5-flash-lite
-AIROPS_OFFLINE_MOCK=false
+```text
+AirOps-Agent/
+├── backend/
+│   ├── agent/          # LangGraph 四节点状态机、路由策略、反思闭环与预设故障场景
+│   ├── models/         # 时空特征工程、时间切分训练、缺失鲁棒与漂移校准模块
+│   ├── tools/          # 数据体检、多模型预测、上游风向溯源与国标预案检索工具
+│   └── main.py         # FastAPI 服务入口与 SQLite Trace 查询接口
+├── frontend/           # 暗色应急值班大屏（ECharts 曲线、置信区间与故障标注）
+├── data/policies/      # GB 3095-2012 与地方重污染天气应急预案条款知识库
+├── eval/               # 留出场景评测与 3,264 小时冬季滚动回测脚本
+├── tests/              # Agent 编排、工具契约与校准单测
+└── reports/            # 回测报告、评测结果与大屏实测截图
 ```
 
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
+---
+
+## 数据与合规边界
+
+- 本仓库**未分发原始气象/空气质量 Excel 工作簿、处理后的 Parquet 面板及训练权重文件**，仅提供清洗训练管线、法规条款文本与评测代码。
+- 看板以 GB 3095-2012 二级 24 小时均值限值 75 µg/m³ 作为筛查参考线，仅用于历史回放与辅助研判，不替代环保部门正式预警发布。
