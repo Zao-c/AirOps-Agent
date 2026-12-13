@@ -20,3 +20,21 @@ artifacts/*.pkl
 *.sqlite-wal
 data/cache/
 data/raw/openmeteo/
+
+# Local secrets and generated data
+.env.*
+!.env.example
+credentials.json
+secrets/
+API_KEY/
+*.pem
+*.key
+*.xlsx
+*.parquet
+*.pkl
+*.joblib
+*.log
+.coverage
+htmlcov/
+.DS_Store
+.idea/

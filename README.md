@@ -1,8 +1,11 @@
 # AirOps-Agent
 
+[![CI](https://github.com/Zao-c/AirOps-Agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Zao-c/AirOps-Agent/actions/workflows/ci.yml)
 ![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![FastAPI + LangGraph](https://img.shields.io/badge/Stack-FastAPI%20%2B%20LangGraph-009688)
 ![LightGBM](https://img.shields.io/badge/ML-LightGBM%20%2B%20FAISS%20%2B%20BM25-4B8BBE)
+
+[架构说明](docs/ARCHITECTURE.md) · [数据来源与范围](DATA_SOURCES.md) · [安全说明](SECURITY.md)
 
 **面向多城大气污染研判的多模型自适应调度与事件反思型 Agent 系统**。
 基于 2024 年河南省 18 个地市逐小时空气质量与气象观测回放，系统先对输入站点执行数据体检与单站传感器故障诊断，再动态路由至最适配的预测模型，通过残差反思区分“传感器故障 / 突发外部事件 / 持续分布漂移”，最终结合国家标准与地方应急预案生成带条款溯源的研判简报。
@@ -59,7 +62,9 @@ flowchart LR
 
 ## 快速启动
 
-### 1. 安装与离线模式启动（无需外部 API 密钥）
+### 1. 公开合成演示（无需原始数据或 API 密钥）
+
+使用 Python 3.11。公开演示基于固定种子的 4 城合成数据在本地实时训练轻量 LightGBM 模型，完整运行数据体检、多模型路由、预案检索与 SQLite 轨迹记录（与下方历史回测数据相互独立，退出后自动清理临时目录）：
 
 ```bash
 git clone https://github.com/Zao-c/AirOps-Agent.git
@@ -69,12 +74,11 @@ python3.11 -m venv .venv
 # Windows: .\.venv\Scripts\activate
 python -m pip install -r requirements.txt
 
-# 无原始数据工作簿时可先跑自包含测试并浏览接口与前端看板
-python -m pytest -q tests/test_openmeteo_cache.py tests/test_tools.py::test_calibration_scores_before_update
-python -m backend.main --offline-mock
+python -m pytest -q tests/test_public_demo.py
+python -m backend.main --demo
 ```
 
-访问：`http://127.0.0.1:8000/`（应急值班大屏）· `http://127.0.0.1:8000/docs`（OpenAPI 文档）。
+访问：`http://127.0.0.1:8000/`（应急值班大屏）· `http://127.0.0.1:8000/docs`（OpenAPI 文档）· `http://127.0.0.1:8000/api/tools`（工具定义）。
 
 ### 2. 准备本地观测数据与训练模型
 
@@ -90,6 +94,13 @@ python -m pytest -q
 
 参考 [.env.example](.env.example) 在根目录创建本地 `.env`（已 `.gitignore` 忽略），配置 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`OPENAI_MODEL` 并设置 `AIROPS_OFFLINE_MOCK=false`，执行 `python -m backend.main --online`。
 
+```env
+OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+OPENAI_API_KEY=<YOUR_API_KEY>
+OPENAI_MODEL=<YOUR_SUPPORTED_MODEL>
+AIROPS_OFFLINE_MOCK=false
+```
+
 ---
 
 ## 项目结构
@@ -100,11 +111,13 @@ AirOps-Agent/
 │   ├── agent/          # LangGraph 四节点状态机、路由策略、反思闭环与预设故障场景
 │   ├── models/         # 时空特征工程、时间切分训练、缺失鲁棒与漂移校准模块
 │   ├── tools/          # 数据体检、多模型预测、上游风向溯源与国标预案检索工具
+│   ├── demo.py         # 隔离的 4 城合成数据实时训练与本地演示入口
 │   └── main.py         # FastAPI 服务入口与 SQLite Trace 查询接口
 ├── frontend/           # 暗色应急值班大屏（ECharts 曲线、置信区间与故障标注）
 ├── data/policies/      # GB 3095-2012 与地方重污染天气应急预案条款知识库
+├── docs/               # 系统架构说明（ARCHITECTURE.md）
 ├── eval/               # 留出场景评测与 3,264 小时冬季滚动回测脚本
-├── tests/              # Agent 编排、工具契约与校准单测
+├── tests/              # 公开端到端合成测试、工具契约与历史回放测试
 └── reports/            # 回测报告、评测结果与大屏实测截图
 ```
 

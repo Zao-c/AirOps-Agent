@@ -1,6 +1,7 @@
 """OpenAI-compatible text generation with a deterministic offline substitute."""
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import dotenv_values
 from openai import OpenAI, OpenAIError
@@ -15,7 +16,7 @@ INTRODUCTIONS = (
 
 def settings():
     file_settings = {k: v for k, v in dotenv_values(ROOT / ".env", encoding="utf-8-sig").items() if v is not None}
-    merged = {**os.environ, **file_settings}
+    merged = {**file_settings, **os.environ}
     return merged
 
 
@@ -35,7 +36,9 @@ class TextGenerator:
                 base += "/v1"
             api_key = config.get("OPENAI_API_KEY") or "ollama"
             import httpx
-            is_local = any(h in base for h in ("localhost", "127.0.0.1", "0.0.0.0"))
+            is_local = urlparse(base).hostname in {"localhost", "127.0.0.1", "::1"}
+            if not is_local and urlparse(base).scheme != "https":
+                raise ValueError("Remote model endpoints must use HTTPS.")
             self.client = OpenAI(
                 base_url=base,
                 api_key=api_key,
