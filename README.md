@@ -1,5 +1,15 @@
 # AirOps-Agent
 
+[![CI](https://github.com/Zao-c/AirOps-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Zao-c/AirOps-Agent/actions/workflows/ci.yml)
+
+**多模型自适应空气质量预测与可追溯研判工作流**
+
+Python · LangGraph · LightGBM · FastAPI · TF-IDF / FAISS / BM25 · SQLite · ECharts
+
+**18 城 · 158,112 行历史面板 · 144 个回测城次 · 混合工况 MAE 降低 15.8% · 单站故障工况 MAE 降低 50.2%**（合成故障注入、3,264 个有效标签小时，详见下方回测口径）。
+
+[架构说明](docs/ARCHITECTURE.md) · [数据来源与范围](DATA_SOURCES.md) · [安全说明](SECURITY.md)
+
 [看板预览](#preview) · [快速启动](#quickstart) · [数据要求](#data) · [冬季滚动回测](reports/ROLLING_BACKTEST_REPORT.md) · [API 实现](backend/main.py)
 
 AirOps-Agent 用河南 18 城的历史观测回放 PM2.5 预测。给定城市和起报时间，系统先检查观测缺失和传感器异常，再生成未来 24 或 48 小时的逐小时预测、预测区间和相关预案条款。每次分析都保留可查询的执行轨迹。
@@ -42,7 +52,7 @@ AirOps-Agent 用河南 18 城的历史观测回放 PM2.5 预测。给定城市�
 
 ## 快速启动
 
-使用 Python 3.11。在没有原始工作簿的环境中，可以先执行两项独立测试并浏览接口定义。
+使用 Python 3.11。公开演示通过固定种子的 4 城合成数据训练临时模型，执行实际预测、路由、检索和轨迹记录。无需原始工作簿或 API Key，界面标明合成演示；它与下方历史回测结果独立。首次启动会在本地训练两套小模型。
 
 ```bash
 git clone https://github.com/Zao-c/AirOps-Agent.git
@@ -50,11 +60,11 @@ cd AirOps-Agent
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m pytest -q tests/test_openmeteo_cache.py tests/test_tools.py::test_calibration_scores_before_update
-python -m backend.main --offline-mock
+python -m pytest -q tests/test_public_demo.py
+python -m backend.main --demo
 ```
 
-打开[看板](http://127.0.0.1:8000/)、[交互式 API 文档](http://127.0.0.1:8000/docs)或[工具定义](http://127.0.0.1:8000/api/tools)。**仓库未分发原始 Excel、处理后的 Parquet 和模型权重**。缺少观测面板时，`GET /api/health` 返回 503。准备好数据后还需要训练模型才能预测。
+打开[看板](http://127.0.0.1:8000/)、[交互式 API 文档](http://127.0.0.1:8000/docs)或[工具定义](http://127.0.0.1:8000/api/tools)。**历史模式**使用另行准备的授权数据和本地训练权重；缺少历史观测面板时，历史服务的 `GET /api/health` 返回 503。合成演示使用临时目录，服务退出后清理。
 
 <a id="data"></a>
 
@@ -106,14 +116,14 @@ python eval/run_rolling_backtest.py --offline-mock --output reports/local-rollin
 可从[特征构造](backend/models/features.py)、[按时间切分训练](backend/models/training.py)、[工具参数约束](backend/tools/schemas.py)和[接口测试](tests/test_agent.py)追踪一次预测。回放数据中的事件标签用于分析候选原因，不能替代独立的污染源调查。
 
 
-## 在线真模型模式（Google AI Studio / OpenAI 兼容接口）
+## 在线文本模型模式（Google AI Studio / OpenAI 兼容接口）
 
-在仓库根目录创建已 gitignore 的 `.env` 即可从离线模板切换为在线真模型模式（已实测 Google AI Studio `gemini-3.5-flash-lite` 连通）：
+准备好历史数据和模型后，在仓库根目录创建已 gitignore 的 `.env` 即可切换为在线文本模式。LLM 仅选择简报引言，数值、路由与政策条款由确定性工具生成。进程环境变量优先于 `.env`，远程接口使用 HTTPS。模型名称按服务商账户支持情况填写：
 
 ```env
 OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 OPENAI_API_KEY=your_api_key_here
-OPENAI_MODEL=gemini-3.5-flash-lite
+OPENAI_MODEL=your_supported_model
 AIROPS_OFFLINE_MOCK=false
 ```
 

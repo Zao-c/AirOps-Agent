@@ -43,7 +43,7 @@ def test_graph_preserves_model_output_and_cites_retrieved_policy(air_tools, tmp_
 
 
 @pytest.fixture(scope="module")
-def api_client(tmp_path_factory):
+def api_client(tmp_path_factory, air_tools):
     trace_db = tmp_path_factory.mktemp("api") / "analysis.sqlite"
     with pytest.MonkeyPatch.context() as env:
         env.setenv("AIROPS_TRACE_DB", str(trace_db))

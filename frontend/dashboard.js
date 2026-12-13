@@ -325,6 +325,9 @@ function updateTrace(result) {
 
 function render(result) {
   const ok = result.status === "ok";
+  if (result.data_mode === "synthetic") {
+    find("data-mode").textContent = "合成数据演示 · 非真实观测";
+  }
   find("forecast-title").replaceChildren(...(ok ? [`${result.city} · `] : []),
     element("span", "PM2.5", "mono"), "浓度趋势");
   find("forecast-subtitle").replaceChildren("逐小时观测", ...(ok ? [
@@ -362,7 +365,9 @@ async function initialize() {
   submit.disabled = true;
   try {
     const [scenarios, health] = await Promise.all([request("/api/scenarios"), request("/api/health")]);
-    setText("service-status", health.offline_mock ? "离线回放" : "服务在线", "good");
+    const synthetic = health.data_mode === "synthetic";
+    find("data-mode").textContent = synthetic ? "合成数据演示 · 非真实观测" : "2024 年历史回放 / 18 城";
+    setText("service-status", synthetic ? "合成演示" : health.offline_mock ? "离线回放" : "服务在线", "good");
     for (const scenario of scenarios) {
       const button = element("button", undefined, "scenario");
       button.type = "button";

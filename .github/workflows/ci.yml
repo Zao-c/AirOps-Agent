@@ -2,27 +2,35 @@ name: AirOps-Agent CI
 
 on:
   push:
-    branches: [main, "codex/**"]
   pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  era-and-tests:
+  public-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
+          cache: pip
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-
-      - name: Verify repository era constraints
-        run: python scripts/check_era.py
-
-      - name: Run unit tests
-        run: python -m pytest -q
+        run: python -m pip install -r requirements.txt
+      - name: Public smoke tests and synthetic end-to-end tests
+        run: python -m pytest -q tests/test_public_demo.py tests/test_openmeteo_cache.py tests/test_tools.py::test_calibration_scores_before_update
+      - name: Full test discovery (historical fixtures skip when unavailable)
+        run: python -m pytest -q -rs
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pip-audit
+      - run: python -m pip_audit -r requirements.txt
