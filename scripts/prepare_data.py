@@ -98,6 +98,7 @@ def label_surge(when, ratio, wind):
 
 
 def detect_events(panel):
+    """Build a retrospective annual candidate catalogue from the complete 2024 panel."""
     pm25 = panel.pivot(index="timestamp", columns="city", values="pm25")
     # Keep possible extreme readings in the panel for diagnosis, exclude them from the event catalogue.
     observed = pm25.where(pm25.le(800))
@@ -135,7 +136,7 @@ def detect_events(panel):
                 "median_wind_speed_ms": wind,
             },
         })
-    # Retain observed examples of each causal hypothesis, plus winter and quarterly coverage.
+    # Retain representative candidate mechanisms, plus winter and quarterly coverage.
     selected = {}
     for kind in ("沙尘过境候选", "春节烟花爆竹候选", "静稳积累或区域传输候选"):
         event = next((item for item in candidates if item["type"] == kind and item["source_url"]), None)
@@ -204,6 +205,7 @@ def prepare(data_dir, weather_cache=None):
             "supporting_city_rise_ug_m3": 40,
             "minimum_primary_rise_ug_m3": 55,
             "minimum_isolated_rise_ug_m3": 100,
+            "catalogue_scope": "Retrospective full-year 2024 scan; quarterly and December selection uses the complete annual candidate set, not a rolling as-of catalogue.",
             "sampling": "Retain event-type examples, two events per quarter, and up to two December winter events; then retain strongest remaining surges until the catalogue contains 12 events.",
         },
         "events": len(events),

@@ -2,7 +2,18 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.main import create_app
+from backend.agent.graph import AirOpsAgent
+from backend.agent.llm import TextGenerator
+from backend.demo import build_demo
+from backend.main import create_app, validate_bind_host
+from backend.tools.policy import warning_level
+from backend.standards import (
+    HISTORICAL_AIR_QUALITY_STANDARD,
+    HISTORICAL_AQI_STANDARD,
+    HISTORICAL_PM25_DAILY_LIMIT,
+    HISTORICAL_PM25_IAQI_CONCENTRATIONS,
+    HISTORICAL_PM25_IAQI_VALUES,
+)
 
 
 @pytest.fixture(scope="module")
@@ -15,7 +26,17 @@ def test_demo_health_and_scenarios(demo_client):
     health = demo_client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["data_mode"] == "synthetic"
+    assert health.json()["standard_profile"] == {
+        "data_year": 2024,
+        "air_quality": "GB 3095-2012",
+        "aqi": "HJ 633-2012",
+    }
     assert health.json()["offline_mock"] is True
+    tools = demo_client.get("/api/tools").json()
+    policy = next(item["function"] for item in tools if item["function"]["name"] == "search_emergency_plan")
+    properties = policy["parameters"]["properties"]
+    assert "全污染物 AQI" in properties["daily_aqi"]["description"]
+    assert "仅用于 IAQI 筛查" in properties["daily_pm25"]["description"]
     scenarios = demo_client.get("/api/scenarios").json()
     assert {item["id"] for item in scenarios} == {
         "standard", "high-missing", "sensor-fault", "out-of-scope"
@@ -36,6 +57,8 @@ def test_demo_prediction_and_trace(demo_client, scenario, route, hours):
     assert result["route"] == route
     assert len(result["prediction"]["values"]) == hours
     assert result["policies"]["matches"]
+    assert result["policies"]["warning_level"] is None
+    assert "全污染物 AQI" in result["policies"]["basis"]
     assert result["tokens"] == 0
     assert demo_client.get(f"/api/traces/{result['trace_id']}").json() == result
 
@@ -45,3 +68,159 @@ def test_demo_out_of_scope(demo_client):
     assert result["status"] == "refused"
     assert result["data_mode"] == "synthetic"
     assert demo_client.post("/api/analyze", json={"query": "x" * 1001}).status_code == 422
+
+
+def test_intent_guard_clarifies_conflicting_city_inputs(demo_client):
+    mixed_scope = demo_client.post(
+        "/api/analyze",
+        json={"query": "预测郑州和北京市未来24小时 PM2.5"},
+    ).json()
+    assert mixed_scope["status"] == "clarify"
+    assert [node["node"] for node in mixed_scope["trace"]] == ["intent"]
+
+    structured_conflict = demo_client.post(
+        "/api/analyze",
+        json={"query": "预测洛阳未来24小时 PM2.5", "city": "郑州"},
+    ).json()
+    assert structured_conflict["status"] == "clarify"
+    assert [node["node"] for node in structured_conflict["trace"]] == ["intent"]
+
+    unlisted_city = demo_client.post(
+        "/api/analyze",
+        json={"query": "预测郑州和苏州市未来24小时 PM2.5"},
+    ).json()
+    assert unlisted_city["status"] == "clarify"
+
+    beijing_time = demo_client.post(
+        "/api/analyze",
+        json={"query": "预测郑州 2024-12-16 08:00 北京时间未来24小时 PM2.5"},
+    ).json()
+    assert beijing_time["status"] == "ok"
+
+
+def test_remote_bind_requires_explicit_opt_in():
+    with pytest.raises(ValueError, match="--allow-remote"):
+        validate_bind_host("0.0.0.0")
+    validate_bind_host("0.0.0.0", allow_remote=True)
+    with pytest.raises(ValueError, match="回环地址"):
+        validate_bind_host("0.0.0.0", allow_remote=True, demo=True)
+    validate_bind_host("127.0.0.1", demo=True)
+
+
+@pytest.mark.parametrize("daily_aqi,expected", [
+    ([201], "黄色"),
+    ([151, 151], "黄色"),
+    ([201, 201], "橙色"),
+    ([151, 151, 151], "橙色"),
+    ([201, 201, 301], "红色"),
+    ([150, 150, 150], "未达到"),
+])
+def test_henan_warning_thresholds(daily_aqi, expected):
+    assert warning_level(daily_aqi) == expected
+
+
+def test_synthetic_external_event_candidate_path(tmp_path):
+    tools = build_demo(tmp_path / "event-demo")
+    stamp = "2024-12-16T08:00:00"
+    event = {
+        "id": "synthetic-event-candidate",
+        "cities": ["郑州"],
+        "peak_time": stamp,
+        "end": stamp,
+        "type": "synthetic-candidate",
+    }
+    agent = AirOpsAgent(
+        offline_mock=True,
+        tools=tools,
+        events=[event],
+        trace_db=tmp_path / "event-trace.sqlite",
+    )
+    result = agent.run(
+        "预测郑州未来24小时 PM2.5",
+        city="郑州",
+        timestamp=stamp,
+        hours=24,
+        observations=[{"city": "郑州", "timestamp": stamp, "pm25": 400.0}],
+    )
+    assert result["status"] == "ok"
+    assert result["reflection"]["classification"] == "external_event"
+    assert result["reflection"]["event"]["id"] == "synthetic-event-candidate"
+    assert result["corrected"] is not None
+
+
+def test_trace_retention_keeps_newest_rows(tmp_path):
+    tools = build_demo(tmp_path / "retention-demo")
+    agent = AirOpsAgent(
+        offline_mock=True,
+        tools=tools,
+        events=[],
+        trace_db=tmp_path / "retention.sqlite",
+        trace_max_rows=1,
+    )
+    first = agent.run(
+        "预测郑州未来24小时 PM2.5",
+        city="郑州",
+        timestamp="2024-12-16T08:00:00",
+        hours=24,
+    )
+    second = agent.run(
+        "预测郑州未来24小时 PM2.5",
+        city="郑州",
+        timestamp="2024-12-16T08:00:00",
+        hours=24,
+    )
+    assert agent.get_trace(first["trace_id"]) is None
+    assert agent.get_trace(second["trace_id"]) is not None
+
+
+def test_trace_retention_limit_validation(tmp_path):
+    with pytest.raises(ValueError, match="non-negative"):
+        AirOpsAgent(
+            offline_mock=True,
+            tools=object(),
+            events=[],
+            trace_db=tmp_path / "invalid-retention.sqlite",
+            trace_max_rows=-1,
+        )
+
+
+def test_remote_model_endpoint_requires_https(monkeypatch):
+    config = {
+        "OPENAI_BASE_URL": "http://api.example.test/v1",
+        "OPENAI_API_KEY": "unit-test-key",
+        "OPENAI_MODEL": "test-model",
+    }
+    monkeypatch.setattr("backend.agent.llm.settings", lambda: config)
+    with pytest.raises(ValueError, match="HTTPS"):
+        TextGenerator(offline_mock=False)
+
+
+def test_local_ollama_http_endpoint_is_supported(monkeypatch):
+    config = {
+        "OPENAI_BASE_URL": "http://localhost:11434/v1",
+        "OPENAI_API_KEY": "unit-test-key",
+        "OPENAI_MODEL": "test-model",
+    }
+    monkeypatch.setattr("backend.agent.llm.settings", lambda: config)
+    generator = TextGenerator(offline_mock=False)
+    assert generator.offline_mock is False
+    assert generator.client is not None
+
+
+def test_remote_model_https_endpoint_is_supported(monkeypatch):
+    config = {
+        "OPENAI_BASE_URL": "https://api.example.test/v1",
+        "OPENAI_API_KEY": "unit-test-key",
+        "OPENAI_MODEL": "test-model",
+    }
+    monkeypatch.setattr("backend.agent.llm.settings", lambda: config)
+    generator = TextGenerator(offline_mock=False)
+    assert generator.client is not None
+
+
+def test_historical_standard_profile_is_explicit():
+    assert HISTORICAL_AIR_QUALITY_STANDARD == "GB 3095-2012"
+    assert HISTORICAL_AQI_STANDARD == "HJ 633-2012"
+    assert HISTORICAL_PM25_DAILY_LIMIT == 75
+    assert HISTORICAL_PM25_IAQI_CONCENTRATIONS == (0, 35, 75, 115, 150, 250, 350, 500)
+    assert HISTORICAL_PM25_IAQI_VALUES == (0, 50, 100, 150, 200, 300, 400, 500)

@@ -6,6 +6,12 @@ import numpy as np
 from rank_bm25 import BM25Okapi
 from sklearn.feature_extraction.text import TfidfVectorizer
 
+from backend.standards import (
+    HISTORICAL_PM25_DAILY_LIMIT,
+    HISTORICAL_PM25_IAQI_CONCENTRATIONS,
+    HISTORICAL_PM25_IAQI_VALUES,
+)
+
 
 SECTION = re.compile(r"^##\s+(\[(?:GB3095|HJ633|河南预案)-§[^\]]+\])\s*(.*)$", re.MULTILINE)
 WARNING_CLAUSE = "[河南预案-§3.2.1]"
@@ -70,7 +76,9 @@ class PolicyIndex:
             candidate = warning_level(daily_aqi)
             basis = "使用入参提供的逐日 AQI。24 小时块边界由调用方提供，正式发布以主管部门为准。"
         elif daily_pm25:
-            estimate = np.interp(daily_pm25, [0, 35, 75, 115, 150, 250, 350, 500], [0, 50, 100, 150, 200, 300, 400, 500])
+            estimate = np.interp(
+                daily_pm25, HISTORICAL_PM25_IAQI_CONCENTRATIONS, HISTORICAL_PM25_IAQI_VALUES
+            )
             screening = np.ceil(estimate).astype(int).tolist()
             basis = "逐 24 小时 PM2.5 均值仅用于 IAQI 筛查，预警分级还需逐日全污染物 AQI。"
         else:
@@ -83,7 +91,7 @@ class PolicyIndex:
         request = query.strip()
         if daily_aqi or daily_pm25 or peak is not None or duration_hours is not None:
             request += " PM2.5 AQI 限值 重污染预警 条件"
-        if peak is not None and peak > 75:
+        if peak is not None and peak > HISTORICAL_PM25_DAILY_LIMIT:
             request += " 二级日均浓度 超过限值"
         if duration_hours:
             request += " 持续时间 持续超过阈值"

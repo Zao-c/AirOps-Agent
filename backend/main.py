@@ -14,9 +14,20 @@ import uvicorn
 from backend.agent.graph import AirOpsAgent
 from backend.agent.scenarios import ROOT, presets
 from backend.tools import FUNCTION_SCHEMAS
+from backend.standards import HISTORICAL_AIR_QUALITY_STANDARD, HISTORICAL_AQI_STANDARD
 
 
 FRONTEND = ROOT / "frontend"
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def validate_bind_host(host, *, allow_remote=False, demo=False):
+    """Keep the unauthenticated local app loopback-only by default."""
+    if demo and host not in LOOPBACK_HOSTS:
+        raise ValueError("合成演示仅支持本机回环地址。")
+    if host not in LOOPBACK_HOSTS and not allow_remote:
+        raise ValueError("远程监听需要显式传入 --allow-remote，并由受保护的网关提供身份认证与限流。")
+
 
 
 class AnalysisRequest(BaseModel):
@@ -50,7 +61,9 @@ def create_app(offline_mock=None, *, demo_dir=None):
     @app.get("/api/health")
     def health():
         return {"status": "ok", "offline_mock": agent().text.offline_mock,
-                "data_mode": "synthetic" if demo_dir is not None else "historical"}
+                "data_mode": "synthetic" if demo_dir is not None else "historical",
+                "standard_profile": {"data_year": 2024, "air_quality": HISTORICAL_AIR_QUALITY_STANDARD,
+                                     "aqi": HISTORICAL_AQI_STANDARD}}
 
     @app.get("/api/tools")
     def tools():
@@ -95,15 +108,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="启动河南空气质量研判看板")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--allow-remote", action="store_true",
+                        help="允许非回环监听；请在带身份认证和限流的受保护网关后使用")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-mock", action="store_true")
     mode.add_argument("--online", action="store_true")
     mode.add_argument("--demo", action="store_true", help="合成数据本地演示（临时模型）")
     options = parser.parse_args()
     offline = True if options.offline_mock else False if options.online else None
+    try:
+        validate_bind_host(options.host, allow_remote=options.allow_remote, demo=options.demo)
+    except ValueError as error:
+        parser.error(str(error))
     if options.demo:
-        if options.host not in {"127.0.0.1", "localhost", "::1"}:
-            parser.error("Synthetic demo is local-only.")
         with TemporaryDirectory(prefix="airops-demo-") as directory:
             uvicorn.run(create_app(demo_dir=directory), host=options.host, port=options.port)
     else:

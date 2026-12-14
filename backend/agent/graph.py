@@ -16,6 +16,7 @@ import pandas as pd
 from backend.agent.llm import TextGenerator, settings
 from backend.agent.scenarios import FAULTS, ROOT, inject_fault, load_events
 from backend.tools import AirQualityTools
+from backend.standards import HISTORICAL_PM25_DAILY_LIMIT
 
 
 DATE_PATTERN = re.compile(
@@ -24,7 +25,8 @@ DATE_PATTERN = re.compile(
 )
 HORIZON_PATTERN = re.compile(r"(\d+)\s*(?:小时|h\b)", re.IGNORECASE)
 OTHER_CITY_PATTERN = re.compile(r"北京|上海|广州|深圳|杭州|南京|武汉|成都|重庆|西安|济南|天津|石家庄|长沙|太原|合肥")
-THRESHOLD = 75
+CITY_SUFFIX_PATTERN = re.compile(r"(?:^|预测|查询|研判|分析|监测|查看|针对|关于|河南省|和|与|及|、|，|,|\s)([\u4e00-\u9fff]{2,4})市")
+THRESHOLD = HISTORICAL_PM25_DAILY_LIMIT
 NODE_NAMES = {
     "intent": "意图与范围",
     "health_and_route": "观测体检与模型路由",
@@ -65,11 +67,18 @@ def residual_window(points, as_of, hours):
 
 
 class AirOpsAgent:
-    def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None):
+    def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None, trace_max_rows=None):
         self.tools = AirQualityTools() if tools is None else tools
         self.text = TextGenerator(offline_mock)
         self.events = load_events() if events is None else events
         self.trace_db = Path(trace_db or settings().get("AIROPS_TRACE_DB", ROOT / "artifacts/agent_trace.sqlite"))
+        raw_limit = settings().get("AIROPS_TRACE_MAX_ROWS", "1000") if trace_max_rows is None else trace_max_rows
+        try:
+            self.trace_max_rows = int(raw_limit)
+        except (TypeError, ValueError) as error:
+            raise ValueError("AIROPS_TRACE_MAX_ROWS must be a non-negative integer.") from error
+        if self.trace_max_rows < 0:
+            raise ValueError("AIROPS_TRACE_MAX_ROWS must be a non-negative integer.")
         self.trace_db.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.trace_db)) as conn, conn:
             conn.execute(
@@ -137,6 +146,12 @@ class AirOpsAgent:
                 "INSERT INTO analysis_trace(trace_id,response_json) VALUES (?,?)",
                 (result["trace_id"], payload),
             )
+            if self.trace_max_rows:
+                conn.execute(
+                    "DELETE FROM analysis_trace WHERE rowid NOT IN "
+                    "(SELECT rowid FROM analysis_trace ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+                    (self.trace_max_rows,),
+                )
         return result
 
     def get_trace(self, trace_id):
@@ -153,13 +168,23 @@ class AirOpsAgent:
 
         explicit_city = request.get("city")
         targets = [name for name in self.date_ranges if name in query]
+        location_query = query.replace("北京时间", "").replace("上海时区", "").replace("上海时间", "").replace("中国标准时间", "")
+        out_of_scope_city = OTHER_CITY_PATTERN.search(location_query)
+        unknown_city_mentions = [match.group(1) for match in CITY_SUFFIX_PATTERN.finditer(location_query)
+                                 if match.group(1) not in self.date_ranges]
+        if out_of_scope_city or unknown_city_mentions:
+            if explicit_city or targets:
+                return stop("clarify", "请求同时包含多个或覆盖范围外的城市，请明确唯一目标城市。")
+            return stop("refused", "该城市超出河南 18 城的观测覆盖范围。")
         if explicit_city:
             city = explicit_city.strip().removesuffix("市")
+            if len(targets) > 1 or (targets and city not in targets):
+                return stop("clarify", "结构化城市与文本中的目标城市存在冲突，请统一城市后重试。")
         elif len(targets) > 1:
             return stop("clarify", "识别到多个河南城市。请指定一座本次预测的目标城市。")
         elif targets:
             city = targets[0]
-        elif OTHER_CITY_PATTERN.search(query) or re.search(r"[\u4e00-\u9fff]{2,6}市", query):
+        elif re.search(r"[\u4e00-\u9fff]{2,6}市", query):
             return stop("refused", "该城市超出河南 18 城的观测覆盖范围。")
         else:
             return stop("clarify", "请指定一座河南城市，例如郑州、洛阳或安阳。")
