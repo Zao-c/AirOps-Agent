@@ -74,6 +74,10 @@ flowchart LR
 
 完整评测见 [冬季滚动回测报告](reports/ROLLING_BACKTEST_REPORT.md) 与 [12 月留出评测报告](reports/EVAL_REPORT.md)。
 
+### 3. Agent 专项任务评测（试验集）
+
+配置支持 Function Calling 的在线端点后执行 `python -m eval.run_agent_eval --online`。10 条人工设计任务与条款标签见 [任务集](eval/agent_tasks.json)，共享同一合成模型，对比确定性工作流与在线证据 Agent。报告保存实际工具选择、参数约束、预测不变性、条款召回、引用支持、任务成功率、耗时和 Token，以及逐条运行轨迹（默认 `artifacts/agent_eval/`）。此任务集是开发者构建的试验集，当前仓库不预填在线评测成绩。
+
 ---
 
 ## 快速启动
