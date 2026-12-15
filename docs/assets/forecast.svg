@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="530" viewBox="0 0 1080 530" role="img" aria-labelledby="title">
+<title id="title">单站故障组误差从 36.58 降至 18.21，漂移组从 27.93 升至 29.70</title>
+<style>text{font-family:Arial,"Microsoft YaHei","PingFang SC",sans-serif;fill:#e7effa;font-size:19px}.muted{fill:#aac0d7;font-size:17px}.teal{fill:#52e2ce;font-weight:bold}.title{font-size:25px;font-weight:bold}.label{font-size:20px;font-weight:bold}.num{font-variant-numeric:tabular-nums;font-weight:bold;font-size:18px}</style>
+<rect width="1080" height="530" rx="15" fill="#0d1728"/>
+<text x="36" y="49" class="title">冬季回测 · 24 小时预测误差</text>
+<text x="36" y="80" class="muted">MAE（µg/m³）越低越好</text>
+<rect x="575" y="36" width="21" height="13" rx="3" fill="#7796c5"/><text x="607" y="50">单一常规模型</text>
+<rect x="800" y="36" width="21" height="13" rx="3" fill="#52e2ce"/><text x="832" y="50">动态路由与门控校准</text>
+<path d="M169 110v365" stroke="#26364c"/><text x="169" y="503" text-anchor="middle" class="muted">0</text>
+<path d="M370 110v365" stroke="#26364c"/><text x="370" y="503" text-anchor="middle" class="muted">10</text>
+<path d="M571 110v365" stroke="#26364c"/><text x="571" y="503" text-anchor="middle" class="muted">20</text>
+<path d="M772 110v365" stroke="#26364c"/><text x="772" y="503" text-anchor="middle" class="muted">30</text>
+<path d="M973 110v365" stroke="#26364c"/><text x="973" y="503" text-anchor="middle" class="muted">40</text>
+<text x="36" y="148" class="label">整体</text>
+<rect x="170" y="122" width="504" height="16" rx="3" fill="#7796c5"/><text x="684" y="136" class="num">25.05</text>
+<rect x="170" y="146" width="420" height="16" rx="3" fill="#52e2ce"/><text x="600" y="160" class="num">20.90</text>
+<text x="36" y="222" class="label">常规</text>
+<rect x="170" y="196" width="351" height="16" rx="3" fill="#7796c5"/><text x="531" y="210" class="num">17.47</text>
+<rect x="170" y="220" width="351" height="16" rx="3" fill="#52e2ce"/><text x="531" y="234" class="num">17.47</text>
+<text x="36" y="296" class="label">高缺失</text>
+<rect x="170" y="270" width="366" height="16" rx="3" fill="#7796c5"/><text x="546" y="284" class="num">18.23</text>
+<rect x="170" y="294" width="366" height="16" rx="3" fill="#52e2ce"/><text x="546" y="308" class="num">18.22</text>
+<text x="36" y="370" class="label">单站故障</text>
+<rect x="170" y="344" width="735" height="16" rx="3" fill="#7796c5"/><text x="915" y="358" class="num">36.58</text>
+<rect x="170" y="368" width="366" height="16" rx="3" fill="#52e2ce"/><text x="546" y="382" class="num">18.21</text>
+<text x="36" y="444" class="label">观测漂移</text>
+<rect x="170" y="418" width="561" height="16" rx="3" fill="#7796c5"/><text x="741" y="432" class="num">27.93</text>
+<rect x="170" y="442" width="597" height="16" rx="3" fill="#52e2ce"/><text x="777" y="456" class="num">29.70</text>
+</svg>
