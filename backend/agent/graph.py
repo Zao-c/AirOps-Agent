@@ -14,6 +14,7 @@ from backend.standards import HISTORICAL_PM25_DAILY_LIMIT as THRESHOLD
 
 from .briefing import synthesize
 from .diagnosis import diagnose, residual_window
+from .evidence import collect_evidence
 from .instrumentation import NODE_NAMES, record_node
 from .intent import resolve_intent
 from .routing import route_prediction
@@ -28,7 +29,7 @@ def route_next(state):
 
 class AirOpsAgent:
     def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None, trace_max_rows=None,
-                 *, trace_repository: TraceRepository | None = None, calibration_mode=None):
+                 *, trace_repository: TraceRepository | None = None, calibration_mode=None, evidence_model=None):
         self.tools = AirQualityTools() if tools is None else tools
         self.text = TextGenerator(offline_mock)
         self.events = load_events() if events is None else events
@@ -53,12 +54,19 @@ class AirOpsAgent:
             "reflect": partial(diagnose, events=self.events, calibration_mode=self.calibration_mode),
             "synthesize": partial(synthesize, introduction=self.text.introduction),
         }
+        evidence_model = evidence_model if evidence_model is not None else (None if self.text.offline_mock else self.text.tool_turn)
+        if evidence_model is not None:
+            handlers["agent_evidence"] = partial(collect_evidence, model=evidence_model)
         for name, handler in handlers.items():
             graph.add_node(name, record_node(name, handler, self.tools))
         graph.add_edge(START, "intent")
         graph.add_conditional_edges("intent", route_next, {"health_and_route": "health_and_route", END: END})
         graph.add_edge("health_and_route", "reflect")
-        graph.add_edge("reflect", "synthesize")
+        if evidence_model is not None:
+            graph.add_edge("reflect", "agent_evidence")
+            graph.add_edge("agent_evidence", "synthesize")
+        else:
+            graph.add_edge("reflect", "synthesize")
         graph.add_edge("synthesize", END)
         self.graph = graph.compile()
 

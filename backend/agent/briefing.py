@@ -65,6 +65,22 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
         lines.append("当前仅提供 PM2.5 筛查，正式预警需全污染物 AQI。")
     for item in policies["matches"]:
         lines.append(f"- {item['title']}。{item['excerpt']} {item['clause']}")
+    evidence = response.get("agent_evidence")
+    if evidence:
+        seen = {item["clause"] for item in policies["matches"]}
+        supplemental = [item for item in evidence["matches"] if item["clause"] not in seen][:3]
+        if supplemental:
+            lines.extend(["", "### Agent 补充法规证据"])
+            for item in supplemental:
+                lines.append(f"- {item['title']}。{item['excerpt'] or item['text']} {item['clause']}")
+            policies = {**policies, "matches": [*policies["matches"], *supplemental]}
+        transport = evidence["transport"]
+        if transport and transport["upstream"]:
+            lines.extend(["", "### Agent 补充上游输送线索", transport["basis"]])
+            for peer in transport["upstream"][:3]:
+                lines.append(f"- {peer['city']}：距离 {peer['distance_km']} km，同期浓度 {peer['pm25']} µg/m³。")
+        if evidence["status"] == "provider_error":
+            lines.append("- 在线证据调用降级，基础模型与预案研判继续有效。")
     return {"response": {**response, "policies": policies, "briefing": "\n".join(lines)}}, {
         "warning_level": policies["warning_level"], "covered": policies["covered"],
         "llm_mode": mode, "tokens": tokens,

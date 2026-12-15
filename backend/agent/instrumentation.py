@@ -9,6 +9,7 @@ NODE_NAMES = {
     "intent": "意图与范围",
     "health_and_route": "观测体检与模型路由",
     "reflect": "残差复核与事件归因",
+    "agent_evidence": "Agent 补充证据调用",
     "synthesize": "预案检索与研判简报",
 }
 

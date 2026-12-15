@@ -69,6 +69,7 @@ class SuccessfulAnalysis(AnalysisEnvelope):
     health: dict[str, Any]
     reflection: dict[str, Any]
     policies: dict[str, Any]
+    agent_evidence: dict[str, Any] | None = None
     # Earlier stored traces predate PR #10.
     model_available_from: str | None = None
 

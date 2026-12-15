@@ -1,7 +1,7 @@
 """OpenAI-compatible text generation with a deterministic offline substitute."""
 from urllib.parse import urlparse
 
-from openai import OpenAI, OpenAIError
+from openai import OpenAI
 
 
 from backend.config import ConfigurationError, LLMExecutionSettings, settings
@@ -55,6 +55,19 @@ class TextGenerator:
             "tokens": response.usage.total_tokens if response.usage else 0,
         }
 
+    def tool_turn(self, messages, tools):
+        """Native OpenAI-compatible tool calls, including assistant and tool history."""
+        response = self.client.chat.completions.create(
+            model=self.model, messages=messages, tools=tools, tool_choice="auto",
+            temperature=0, max_tokens=400,
+        )
+        message = response.choices[0].message
+        calls = [{"id": call.id, "type": call.type,
+                  "function": {"name": call.function.name, "arguments": call.function.arguments}}
+                 for call in (message.tool_calls or [])]
+        return {"content": message.content, "tool_calls": calls,
+                "tokens": response.usage.total_tokens if response.usage else 0}
+
     def direct(self, query):
         if self.offline_mock:
             return {
@@ -71,14 +84,5 @@ class TextGenerator:
         return {"text": result["text"], "tokens": result["tokens"], "mode": "online"}
 
     def introduction(self, context):
-        if self.offline_mock:
-            return INTRODUCTIONS[0], 0, "offline-mock"
-        try:
-            result = self.complete(
-                "根据输入选择引言，仅输出 0 或 1。常规观测输出 0，异常观测输出 1。",
-                context, max_tokens=8,
-            )
-        except OpenAIError as error:
-            return INTRODUCTIONS[0], 0, f"fallback ({type(error).__name__})"
-        index = 1 if result["text"].strip() == "1" else 0
-        return INTRODUCTIONS[index], result["tokens"], "online"
+        # Preserve offline output; spend online budget on evidence instead.
+        return INTRODUCTIONS[0 if self.offline_mock or context == "none" else 1], 0, "offline-mock" if self.offline_mock else "template"

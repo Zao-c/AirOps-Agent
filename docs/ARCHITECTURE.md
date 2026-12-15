@@ -1,6 +1,6 @@
 # 系统架构
 
-AirOps-Agent 是确定性规则与机器学习协作的空气质量研判工作流。数值由模型工具计算；预案由本地混合检索与模板组织；在线文本模型只选择简报引言，离线模式采用固定引言。工具参数由 JSON Schema 校验。
+AirOps-Agent 是确定性规则与机器学习协作的空气质量研判工作流。数值由模型工具计算；预案由本地混合检索与模板组织；在线 Agent 通过 Function Calling 选择补充证据工具；离线模式保留四节点工作流，简报采用模板。工具参数由 JSON Schema 校验。
 
 ```mermaid
 flowchart TD
@@ -13,13 +13,16 @@ flowchart TD
     E --> H[历史残差复核]
     F --> H
     G --> H
-    H --> I[政策混合检索]
+    H --> E1{在线模式}
+    E1 -->|在线| F1[有界 Function Calling 证据节点]
+    F1 --> I[政策混合检索]
+    E1 -->|离线| I
     I --> J[模板简报与 SQLite 轨迹]
 ```
 
 ## 工作流服务边界
 
-`backend/agent/graph.py` 是 Agent 门面与 LangGraph 装配层，保留四节点顺序与轨迹契约。各节点通过显式依赖接口运行，允许用轻量替身测试，避免领域服务直接依赖模型加载、LLM 客户端或数据库。
+`backend/agent/graph.py` 是 Agent 门面与 LangGraph 装配层，离线保留四节点顺序，在线增加补充证据节点与附加轨迹字段。各节点通过显式依赖接口运行，允许用轻量替身测试，避免领域服务直接依赖模型加载、LLM 客户端或数据库。
 
 | 模块 | 职责 |
 |---|---|
@@ -31,7 +34,7 @@ flowchart TD
 | `agent/series.py` | 图表序列转换 |
 | `agent/instrumentation.py` | 节点与工具轨迹采集 |
 
-本轮保持预测算法、工具调用次序、公开 API、事件目录语义和成功轨迹结构；失败轨迹及动态 Agent 规划属于后续迭代。可通过 `python -m pytest -q tests/test_agent_services.py` 独立验证服务逻辑。
+预测及异常诊断规则保持稳定。`agent/evidence.py` 使用原生工具调用协议、每轮工具结果回传、JSON Schema 参数检查、重复调用与预算控制；模型自由文本不进入正式报告。城市与起报时刻由已校验状态注入，模型无法提供观测覆盖值或全污染物 AQI。在线节点只补充证据，不改变模型路由及预测结果。可通过 `python -m pytest -q tests/test_agent_services.py` 独立验证服务逻辑。
 
 ## 工程组件
 

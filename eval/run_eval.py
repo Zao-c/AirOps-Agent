@@ -153,8 +153,8 @@ def run_cases(agent, direct, cases):
         trace_tools = [step for node in result["trace"] for step in node["tools"]]
         legal = sum(step["name"] in schemas and schemas[step["name"]].is_valid(step["arguments"])
                     for step in trace_tools)
-        policy_output = next(step["result"] for step in trace_tools if step["name"] == "search_emergency_plan")
-        offered = {str(entry["clause"]).strip("[]") for entry in policy_output["matches"]}
+        offered = {str(entry["clause"]).strip("[]") for step in trace_tools
+                   if step["name"] == "search_emergency_plan" for entry in step["result"]["matches"]}
         cited = set(CLAUSE.findall(result["briefing"]))
         grounded = {clause for clause in cited & corpus if clause.strip("[]") in offered}
         group, route, reflection = CATEGORIES[case.category]
@@ -167,6 +167,7 @@ def run_cases(agent, direct, cases):
             "policy_hit": "[河南预案-§3.2.1]" in grounded,
             "direct_numeric": numeric, "direct_citations": citations,
             "direct_valid": citations & corpus, "direct_tokens": answer["tokens"],
+            "agent_evidence": result.get("agent_evidence"),
             "agent_tokens": result["tokens"], "direct_ms": direct_ms, "model_ms": model_ms, "agent_ms": agent_ms,
             "calibration": next((step["result"] for step in trace_tools
                                  if step["name"] in ("calibrate_online_drift", "calibrate_lead_specific")), None),
@@ -241,6 +242,14 @@ def write_report(path, agent, rows, guards, offline):
         f"| 直答 / 完整版平均 Token | {mean(token_total(r['direct_tokens']) for r in rows):.1f} / "
         f"{mean(token_total(r['agent_tokens']) for r in rows):.1f} |",
     ])
+    evidence_rows = [r["agent_evidence"] for r in rows if r["agent_evidence"] is not None]
+    if evidence_rows:
+        records = [call for ev in evidence_rows for call in ev["calls"]]
+        lines.extend(["", "## 在线 Function Calling", "",
+                      f"- 有在线证据节点的任务：{len(evidence_rows)}/{len(rows)}。",
+                      f"- 实际执行工具：{sum(c['status'] == 'executed' for c in records)}；复用：{sum(c['status'] == 'reused' for c in records)}；拒绝记录：{sum(c['status'] == 'rejected' for c in records)}。",
+                      f"- 提供方异常降级：{sum(ev['status'] == 'provider_error' for ev in evidence_rows)}。",
+                      "此处记录实际调用行为；相关性和任务完成质量需要独立标注。"])
     if offline:
         lines.extend(["", "离线替身的 Token 为实际外部消耗（零），直答结果只描述替身行为。"
                       "配置推理地址后可用 `--online` 实测在线模型。"])
@@ -294,7 +303,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-mock", action="store_true", dest="offline", default=True)
     mode.add_argument("--online", action="store_false", dest="offline")
-    parser.add_argument("--output", type=Path, default=ROOT / "reports/EVAL_GUARDED_REPORT.md")
+    parser.add_argument("--output", type=Path, default=ROOT / "reports/EVAL_AGENT_RUNTIME_REPORT.md")
     args = parser.parse_args()
     # Use a separate SQLite history for each evaluation.
     with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
