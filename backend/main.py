@@ -113,6 +113,15 @@ def create_app(offline_mock=None, *, demo_dir=None):
                 "standard_profile": {"data_year": 2024, "air_quality": HISTORICAL_AIR_QUALITY_STANDARD,
                                      "aqi": HISTORICAL_AQI_STANDARD}}
 
+    @app.get("/api/models")
+    def models():
+        try:
+            return {"models": agent().tools.describe_models()}
+        except FileNotFoundError as error:
+            raise APIError(503, "ARTIFACTS_UNAVAILABLE", "请先运行模型训练。") from error
+        except ModelMetadataError as error:
+            raise APIError(503, "INVALID_MODEL_METADATA", str(error)) from error
+
     @app.get("/api/tools")
     def tools():
         return FUNCTION_SCHEMAS

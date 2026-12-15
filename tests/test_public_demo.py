@@ -33,6 +33,13 @@ def test_demo_health_and_scenarios(demo_client):
     }
     assert health.json()["offline_mock"] is True
     assert health.json()["model_available_from"] == "2024-12-12T00:00:00"
+    response = demo_client.get("/api/models")
+    assert response.status_code == 200
+    models = {m["key"]: m for m in response.json()["models"]}
+    assert set(models) == {"standard", "robust"}
+    assert models["standard"]["robust_training"] is False and models["robust"]["robust_training"] is True
+    assert all(m["artifact_format"] == "lightgbm-native-v1" and len(m["version"]) == 64 for m in models.values())
+    assert models["standard"]["version"] != models["robust"]["version"]
     tools = demo_client.get("/api/tools").json()
     policy = next(item["function"] for item in tools if item["function"]["name"] == "search_emergency_plan")
     properties = policy["parameters"]["properties"]
@@ -56,6 +63,11 @@ def test_demo_prediction_and_trace(demo_client, scenario, route, hours):
     assert result["status"] == "ok"
     assert result["data_mode"] == "synthetic"
     assert result["route"] == result["health"]["route"] == route
+    expected_model = "standard" if route == "standard" else "robust"
+    models = {m["key"]: m for m in demo_client.get("/api/models").json()["models"]}
+    assert result["forecast_model"] == models[expected_model]
+    route_step = next(node for node in result["trace"] if node["node"] == "health_and_route")
+    assert route_step["detail"]["model"] == models[expected_model]
     assert result["model_available_from"] == "2024-12-12T00:00:00"
     assert len(result["prediction"]["values"]) == hours
     assert result["policies"]["matches"]

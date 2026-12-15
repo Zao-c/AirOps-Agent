@@ -295,6 +295,7 @@ function updateTrace(result) {
     const context = [
       detail.city,
       routes[detail.route]?.[0],
+      detail.model ? detail.model.family + " · " + detail.model.version.slice(0, 8) : "",
       classifications[detail.classification],
       detail.review ? ({
         retain_baseline: "保留基线", retain_cleaned_forecast: "采用清洗后预测",

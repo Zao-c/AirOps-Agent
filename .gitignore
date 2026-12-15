@@ -44,3 +44,6 @@ htmlcov/
 artifacts/agent_eval/
 
 artifacts/rag_eval/
+
+# Local native LightGBM model artifacts
+*.lgb.txt

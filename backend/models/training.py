@@ -1,16 +1,15 @@
 import json
-import pickle
+from pathlib import Path
 
 import numpy as np
 from lightgbm import LGBMRegressor
 
 from .features import ARTIFACTS, DATA_PATH, FEATURES, FeatureStore
+from .registry import FEATURE_CONTRACT, LEAD_CEILINGS, MODEL_FILES, digest, save_native_bundle
 
 
 TRAIN_END = "2024-11-01T00:00:00"
 TEST_START = "2024-12-01T00:00:00"
-LEAD_CEILINGS = (3, 6, 12, 24, 36, 48)
-MODEL_FILES = {"standard": "standard_lgbm.pkl", "robust": "robust_missing_model.pkl"}
 
 
 def training_rows(store, issue_from, target_before, leads, stride, observations):
@@ -44,13 +43,16 @@ def clipped_prediction(estimator, features):
 
 def train(data_path=DATA_PATH, output_dir=ARTIFACTS, jobs=4, *,
           validation_start=TRAIN_END, testing_start=TEST_START):
+    data_path, output_dir = Path(data_path), Path(output_dir)
     store = FeatureStore(data_path)
     train_end = store.time_index(validation_start)
     test_start = store.time_index(testing_start)
     output_dir.mkdir(parents=True, exist_ok=True)
-    metadata = {"validation_start": validation_start, "testing_start": testing_start, "models": {}}
+    metadata = {"format_version": 2, "feature_contract": FEATURE_CONTRACT,
+                "feature_names": list(FEATURES), "training_data_sha256": digest(data_path.read_bytes()),
+                "validation_start": validation_start, "testing_start": testing_start, "models": {}}
     leads = np.arange(1, 49)
-    for name, filename in MODEL_FILES.items():
+    for name in MODEL_FILES:
         observations = store.pm25.copy()
         if name == "robust":
             rng = np.random.default_rng(2024)
@@ -80,16 +82,14 @@ def train(data_path=DATA_PATH, output_dir=ARTIFACTS, jobs=4, *,
             "validation_rows": len(target),
             "validation_mae": float(np.abs(residuals).mean()),
         }
-        metadata["models"][name] = model_metadata
-        destination = output_dir / filename
-        temporary = destination.with_suffix(".tmp")
-        with temporary.open("wb") as stream:
-            pickle.dump({"forecaster": forecaster, "one_step": one_step, "intervals": intervals,
-                         "validation_start": validation_start, "testing_start": testing_start,
-                         "metadata": model_metadata}, stream, protocol=pickle.HIGHEST_PROTOCOL)
-        temporary.replace(destination)
+        metadata["models"][name] = {
+            **model_metadata, **save_native_bundle(output_dir, name, forecaster, one_step, intervals),
+        }
         print(f"{name}: {train_count:,} 条训练样本，{len(target):,} 条验证样本，"
               f"验证 MAE {model_metadata['validation_mae']:.3f} 微克/立方米", flush=True)
 
-    (output_dir / "training_summary.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    destination = output_dir / "training_summary.json"
+    temporary = destination.with_suffix(".tmp")
+    temporary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    temporary.replace(destination)
     return metadata

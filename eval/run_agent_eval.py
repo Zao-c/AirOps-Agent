@@ -80,7 +80,7 @@ def score_task(task, baseline, result, corpus):
     reported_gold = gold & refs & supported
     baseline_gold = gold & cited(baseline) & offered(baseline) & corpus
     invariant = all(result.get(k) == baseline.get(k) for k in
-                    ("city", "timestamp", "hours", "route", "prediction", "corrected", "health", "reflection"))
+                    ("city", "timestamp", "hours", "route", "forecast_model", "prediction", "corrected", "health", "reflection"))
     transport_calls = [c["result"] for c in executed if c["name"] == TRANSPORT]
     transport_ok = (TRANSPORT not in expected or
                     (evidence.get("transport") is not None and

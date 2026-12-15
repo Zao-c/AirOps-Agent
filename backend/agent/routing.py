@@ -21,8 +21,10 @@ def route_prediction(state: State, invoke: ToolInvoker, *, history_reader: Histo
     response = {
         **response, "health": health, "route": route.value, "history": chart_series(history),
         "prediction": chart_series(prediction["forecast"]),
+        **({"forecast_model": prediction["model_info"]} if "model_info" in prediction else {}),
     }
     return {
         "response": response, "raw_forecast": prediction["forecast"],
         "residuals": prediction["residuals"], "long_residuals": prediction["long_residuals"],
-    }, {"route": route.value, "reason": health["reasons"]}
+    }, {"route": route.value, "reason": health["reasons"],
+        **({"model": prediction["model_info"]} if "model_info" in prediction else {})}

@@ -1,6 +1,5 @@
 import json
-import pickle
-from functools import lru_cache
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -8,8 +7,8 @@ import pandas as pd
 from jsonschema import Draft202012Validator
 
 from backend.models.features import ARTIFACTS, DATA_PATH, ROOT, FeatureStore
-from backend.models.training import LEAD_CEILINGS, MODEL_FILES, clipped_prediction
-from backend.models.replay import ModelMetadataError, replay_available_from
+from backend.models.registry import ModelRegistry, interval_checked, predict_checked
+from backend.models.replay import ModelMetadataError
 from backend.models.calibration import HISTORY_HOURS, calibrate_by_lead, observation_shift_evidence
 
 from .policy import PolicyIndex
@@ -48,7 +47,8 @@ def calibrate_online_drift(residuals, forecast):
 
 
 class AirQualityTools:
-    def __init__(self, data_path=DATA_PATH, artifacts_dir=ARTIFACTS, policy_dir=ROOT / "data/policies"):
+    def __init__(self, data_path=DATA_PATH, artifacts_dir=ARTIFACTS, policy_dir=ROOT / "data/policies", *,
+                 model_adapters=None):
         self.store = FeatureStore(data_path)
         self.frame = self.store.frame
         self.artifacts_dir = Path(artifacts_dir)
@@ -57,25 +57,20 @@ class AirQualityTools:
             self.metadata = json.loads(metadata.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             raise ModelMetadataError("模型时间元信息缺失或无效，请重新训练模型。") from error
-        self.replay_available_from = replay_available_from(self.metadata)
+        self.models = ModelRegistry(self.artifacts_dir, self.metadata, adapters=model_adapters)
+        self.replay_available_from = self.models.available_from
         self.policy = PolicyIndex(policy_dir)
 
     def execute(self, name, arguments):
         VALIDATORS[name].validate(arguments)
         return getattr(self, name)(**arguments)
 
-    @lru_cache(maxsize=2)
-    def _model(self, key):
-        with (self.artifacts_dir / MODEL_FILES[key]).open("rb") as stream:
-            trained = pickle.load(stream)
-        if replay_available_from(trained) != self.replay_available_from:
-            raise ModelMetadataError("模型与训练摘要的时间边界不一致，请重新训练模型。")
-        return trained
-
     def check_ready(self):
         """Load both forecast models and verify their metadata before reporting readiness."""
-        for key in MODEL_FILES:
-            self._model(key)
+        self.models.describe()
+
+    def describe_models(self):
+        return self.models.describe()
 
     def _observation_context(self, city, as_of, observations):
         issue = self.store.time_index(as_of)
@@ -152,24 +147,26 @@ class AirQualityTools:
                 if position <= issue:
                     pm25[position, index] = np.nan
 
-        trained = self._model(model)
+        trained = self.models.get(model)
+        if horizon not in (24, 48) or horizon > trained.info.max_lead_hours:
+            raise ValueError("预测时长超出模型支持范围。")
         leads = np.arange(1, horizon + 1)
         features = self.store.features(np.full(horizon, issue), np.full(horizon, index), leads, pm25)
-        predictions = clipped_prediction(trained["forecaster"], features)
+        predictions = predict_checked(trained, features)
         forecast = []
         for lead, prediction in zip(leads, predictions, strict=True):
-            ceiling = next(value for value in LEAD_CEILINGS if value >= lead)
-            lower, upper = trained["intervals"][ceiling]
+            lower, upper = interval_checked(trained, lead)
             forecast.append({"timestamp": (self.store.times[issue] + np.timedelta64(int(lead), "h")).isoformat(),
                              "pm25": rounded(prediction), "lower": rounded(max(0, prediction + lower)),
                              "upper": rounded(prediction + upper)})
 
-        residuals = self._historical_residuals(trained["one_step"], issue, index, pm25, lead=1)
-        long_residuals = self._historical_residuals(trained["forecaster"], issue, index, pm25, lead=24)
+        residuals = self._historical_residuals(trained, issue, index, pm25, lead=1, one_step=True)
+        long_residuals = self._historical_residuals(trained, issue, index, pm25, lead=24)
         return {"forecast": forecast, "residuals": residuals, "long_residuals": long_residuals,
-                "model": model, "interval_level": 0.90}
+                "model": model, "model_info": asdict(trained.info), "interval_level": trained.info.interval_level}
 
-    def _historical_residuals(self, estimator, issue, city_id, pm25, lead, *, window_hours=48, strict=False):
+    def _historical_residuals(self, estimator, issue, city_id, pm25, lead, *, window_hours=48, strict=False,
+                              one_step=False):
         first = max(lead, issue - window_hours + 1)
         if strict:
             first = max(first, self.store.time_index(self.replay_available_from) + lead)
@@ -179,7 +176,7 @@ class AirQualityTools:
             return []
         count = len(observed_at)
         features = self.store.features(observed_at - lead, np.full(count, city_id), np.full(count, lead), pm25)
-        historical = clipped_prediction(estimator, features)
+        historical = predict_checked(estimator, features, one_step=one_step)
         return [{"timestamp": self.store.times[at].isoformat(), "observed": rounded(pm25[at, city_id]),
                  "predicted": rounded(predicted), "residual": rounded(pm25[at, city_id] - predicted)}
                 for at, predicted in zip(observed_at, historical, strict=True)]
@@ -207,7 +204,7 @@ class AirQualityTools:
         evidence = observation_shift_evidence(pm25[start:issue + 1, index], pm25[start:issue + 1, peers])
         residuals = {}
         if evidence["status"] == "regional_or_model_candidate":
-            estimator = self._model(model)["forecaster"]
+            estimator = self.models.get(model)
             for lead in range(1, len(forecast) + 1):
                 residuals[lead] = self._historical_residuals(
                     estimator, issue, index, pm25, lead, window_hours=HISTORY_HOURS, strict=True)

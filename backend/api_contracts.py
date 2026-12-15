@@ -70,6 +70,7 @@ class SuccessfulAnalysis(AnalysisEnvelope):
     reflection: dict[str, Any]
     policies: dict[str, Any]
     agent_evidence: dict[str, Any] | None = None
+    forecast_model: dict[str, Any] | None = None
     # Earlier stored traces predate PR #10.
     model_available_from: str | None = None
 
