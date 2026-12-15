@@ -108,8 +108,7 @@ function updateChart(result) {
   const baseline = result?.prediction;
   const corrected = result?.corrected;
   const faults = new Set(result?.health?.faulty_timestamps);
-  const fullTimes = [...(history?.timestamps || []), ...(baseline?.timestamps || [])];
-  const times = fullTimes;
+  const times = [...(history?.timestamps || []), ...(baseline?.timestamps || [])];
   const series = [];
   const faultValues = new Map();
 
@@ -209,7 +208,7 @@ function updateChart(result) {
           const { lower, upper } = corrected || baseline;
           rows.push(`预测区间  ${lower[offset].toFixed(1)}–${upper[offset].toFixed(1)} µg/m³`);
         }
-        return rows.length ? [formatTime(fullTimes[index]), ...rows].join("\n") : "";
+        return rows.length ? [formatTime(times[index]), ...rows].join("\n") : "";
       },
     },
     dataZoom: baseline ? [
@@ -262,9 +261,8 @@ function appendMarkup(node, text, sources) {
   }
 }
 
-function updateBriefing(result) {
+function updateBriefing(result, sources) {
   const container = find("briefing");
-  const sources = new Map([...(result.policies?.matches || []), ...(result.policies?.supplemental_matches || [])].map(match => [match.clause, match]));
   container.replaceChildren();
   let section = container;
   let list = null;
@@ -319,11 +317,7 @@ function updateTrace(result) {
       routes[detail.route]?.[0],
       detail.model ? detail.model.family + " · " + detail.model.version.slice(0, 8) : "",
       classifications[detail.classification],
-      detail.review ? ({
-        retain_baseline: "保留基线", retain_cleaned_forecast: "采用清洗后预测",
-        apply_guarded_calibration: "校准复核通过", apply_legacy_calibration: "旧版校准实验",
-        apply_legacy_event_adjustment: "旧版事件调整实验",
-      })[detail.review.decision] : "",
+      reviewLabels[detail.review?.decision],
       node.node === "synthesize" ? (detail.warning_level || (detail.covered ? "预案已匹配" : "预案未覆盖")) : "",
       node.node === "agent_evidence" ? ["模型 " + detail.model_turns + " 轮", "工具请求 " + detail.requested_calls + " 次", detail.status].join(" · ") : "",
       detail.decision === "refused" ? "超出覆盖" : detail.decision === "clarify" ? "需要澄清" : "",
@@ -372,7 +366,7 @@ function updateTrace(result) {
 
 const reviewLabels = {
   retain_baseline: "保留基线", retain_cleaned_forecast: "采用清洗后预测",
-  apply_guarded_calibration: "采用复核后校准", apply_legacy_calibration: "旧版校准实验",
+  apply_guarded_calibration: "采用验证后校准", apply_legacy_calibration: "旧版校准实验",
   apply_legacy_event_adjustment: "旧版事件调整实验",
 };
 const reviewReasons = {
@@ -394,7 +388,7 @@ function evidenceSection(title, values) {
   return section;
 }
 
-function updateEvidence(result) {
+function updateEvidence(result, sources) {
   const container = find("evidence");
   container.replaceChildren();
   find("evidence-count").textContent = "";
@@ -430,12 +424,10 @@ function updateEvidence(result) {
     section.append(list);
     container.append(section);
   }
-  const entries = [...(result.policies?.matches || []), ...(result.policies?.supplemental_matches || [])];
-  const unique = [...new Map(entries.map(item => [item.clause, item])).values()];
-  find("evidence-count").textContent = unique.length + " 条法规证据";
+  find("evidence-count").textContent = sources.size + " 条法规证据";
   const section = element("section", undefined, "evidence-section");
   section.append(element("h3", "法规与检索证据"));
-  for (const item of unique) {
+  for (const item of sources.values()) {
     const card = element("details", undefined, "evidence-card");
     const meta = item.retrieval || {};
     card.append(element("summary", item.clause + " " + item.title));
@@ -455,7 +447,7 @@ function updateEvidence(result) {
     }
     section.append(card);
   }
-  if (!unique.length) section.append(element("p", "当前检索覆盖待补充。", "hint"));
+  if (!sources.size) section.append(element("p", "当前检索覆盖待补充。", "hint"));
   container.append(section);
 }
 
@@ -494,9 +486,11 @@ function render(result) {
   setText("status", ok ? "研判完成" : result.status === "refused" ? "超出覆盖" : "需要澄清", ok ? "good" : "fair");
   updateSituation(result);
   updateChart(result);
-  updateBriefing(result);
+  const sources = new Map([...(result.policies?.matches || []),
+    ...(result.policies?.supplemental_matches || [])].map(item => [item.clause, item]));
+  updateBriefing(result, sources);
   updateTrace(result);
-  updateEvidence(result);
+  updateEvidence(result, sources);
   updateForecastData(result);
   currentResult = result;
   find("export-result").disabled = false;

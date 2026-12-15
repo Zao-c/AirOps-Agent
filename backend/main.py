@@ -146,10 +146,7 @@ def create_app(offline_mock=None, *, demo_dir=None):
 
     @app.get("/api/scenarios")
     def scenarios():
-        if demo_dir is not None:
-            from backend.demo import demo_presets
-            return demo_presets()
-        return presets(agent().events)
+        return presets([] if demo_dir is not None else agent().events)
 
     @app.post("/api/scenarios/{scenario_id}", response_model=AnalysisResult, response_model_exclude_unset=True)
     def run_scenario(scenario_id: str):

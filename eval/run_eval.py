@@ -23,6 +23,7 @@ from backend.agent.graph import AirOpsAgent
 from backend.agent.llm import TextGenerator
 from backend.agent.scenarios import inject_fault, load_events
 from backend.tools import FUNCTION_SCHEMAS
+from backend.standards import HISTORICAL_PM25_DAILY_LIMIT, HISTORICAL_PM25_MIN_DAILY_HOURS
 
 
 CATEGORIES = {
@@ -40,7 +41,6 @@ REPLAYS = {
 }
 CLAUSE = re.compile(r"\[(?:GB3095|HJ633|河南预案)-§[^\]\s]+\]")
 PM_CLAIM = re.compile(r"\b\d+(?:\.\d+)?\s*(?:μg|µg|ug|微克)", re.IGNORECASE)
-DAILY_PM25_LIMIT = 75.0
 
 
 @dataclass(frozen=True)
@@ -95,10 +95,10 @@ def score_forecast(case, actual, timestamps, values):
     for offset in range(0, case.hours, 24):
         window = real.iloc[offset:offset + 24]
         valid = window.notna()
-        if valid.sum() >= 20:
+        if valid.sum() >= HISTORICAL_PM25_MIN_DAILY_HOURS:
             scored_days += 1
             predicted = forecast.iloc[offset:offset + 24][valid].mean()
-            false_alarms += predicted > DAILY_PM25_LIMIT >= window[valid].mean()
+            false_alarms += predicted > HISTORICAL_PM25_DAILY_LIMIT >= window[valid].mean()
     return list(errors), int(false_alarms), scored_days
 
 
@@ -181,10 +181,6 @@ def ratio(numerator, denominator):
     return f"{numerator}/{denominator}（{numerator / denominator:.1%}）" if denominator else "—（无样本）"
 
 
-def token_total(value):
-    return value.get("total_tokens", value.get("total", 0)) if isinstance(value, dict) else value
-
-
 def forecast_totals(rows, key):
     hours = [error for row in rows for error in row[key][0]]
     return f"{mean(hours):.2f}", f"{sum(row[key][1] for row in rows)}/{sum(row[key][2] for row in rows)}", len(hours)
@@ -240,8 +236,8 @@ def write_report(path, agent, rows, guards, offline):
         f"| 完整版 Tool Schema 合法率 | {ratio(sum(r['legal'] for r in rows), sum(r['tools'] for r in rows))} |",
         f"| 直答 / 常规模型 / 完整版平均耗时 | {mean(r['direct_ms'] for r in rows):.2f} / "
         f"{mean(r['model_ms'] for r in rows):.2f} / {mean(r['agent_ms'] for r in rows):.2f} ms |",
-        f"| 直答 / 完整版平均 Token | {mean(token_total(r['direct_tokens']) for r in rows):.1f} / "
-        f"{mean(token_total(r['agent_tokens']) for r in rows):.1f} |",
+        f"| 直答 / 完整版平均 Token | {mean(r['direct_tokens'] for r in rows):.1f} / "
+        f"{mean(r['agent_tokens'] for r in rows):.1f} |",
     ])
     evidence_rows = [r["agent_evidence"] for r in rows if r["agent_evidence"] is not None]
     if evidence_rows:
