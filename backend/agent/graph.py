@@ -1,5 +1,5 @@
 """Compose the deterministic workflow and optional Function Calling evidence node."""
-from functools import partial
+from functools import partial, wraps
 import logging
 from time import perf_counter
 from uuid import uuid4
@@ -8,7 +8,7 @@ from langgraph.graph import END, START, StateGraph
 
 from backend.agent.llm import TextGenerator
 from backend.config import ConfigurationError, TraceSettings, settings
-from backend.trace_repository import SQLiteTraceRepository, TraceRepository
+from backend.trace_repository import SQLiteTraceRepository
 from backend.agent.scenarios import inject_fault, load_events
 from backend.tools import AirQualityTools
 from backend.standards import HISTORICAL_PM25_DAILY_LIMIT as THRESHOLD
@@ -16,15 +16,48 @@ from backend.standards import HISTORICAL_PM25_DAILY_LIMIT as THRESHOLD
 from .briefing import synthesize
 from .diagnosis import diagnose, residual_window
 from .evidence import collect_evidence
-from .instrumentation import NODE_NAMES, record_node
 from .intent import resolve_intent
 from .routing import route_prediction
 # Preserve public imports used by evaluation scripts and existing integrations.
-from .series import chart_series
-from .state import ForecastPoint, Observation, ResidualPoint, State, WorkflowRequest
+from .state import chart_series, ForecastPoint, NodeHandler, Observation, ResidualPoint, State, WorkflowRequest
 
 
 logger = logging.getLogger("airops.agent")
+
+
+NODE_NAMES = {
+    "intent": "意图与范围",
+    "health_and_route": "观测体检与模型路由",
+    "reflect": "残差复核与事件归因",
+    "agent_evidence": "Agent 补充证据调用",
+    "synthesize": "预案检索与研判简报",
+}
+
+
+def record_node(node: str, handler: NodeHandler, execute: AirQualityTools):
+    @wraps(handler)
+    def instrument(state):
+        calls = []
+
+        def invoke(name, **arguments):
+            started = perf_counter()
+            result = execute.execute(name, arguments)
+            calls.append({
+                "name": name, "arguments": arguments, "result": result,
+                "duration_ms": round((perf_counter() - started) * 1000, 3),
+            })
+            return result
+
+        start = perf_counter()
+        update, detail = handler(state, invoke)
+        entry = {
+            "node": node, "label": NODE_NAMES[node],
+            "duration_ms": round((perf_counter() - start) * 1000, 3),
+            "tools": calls, "tokens": detail.pop("tokens", 0), "detail": detail,
+        }
+        return {**update, "trace": [*state["trace"], entry]}
+
+    return instrument
 
 
 def route_next(state):
@@ -33,7 +66,7 @@ def route_next(state):
 
 class AirOpsAgent:
     def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None, trace_max_rows=None,
-                 *, trace_repository: TraceRepository | None = None, calibration_mode=None, evidence_model=None,
+                 *, trace_repository: SQLiteTraceRepository | None = None, calibration_mode=None, evidence_model=None,
                  event_correction=None):
         self.tools = AirQualityTools() if tools is None else tools
         self.text = TextGenerator(offline_mock)

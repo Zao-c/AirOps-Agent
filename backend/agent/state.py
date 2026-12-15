@@ -1,6 +1,7 @@
-"""Shared workflow state and typed dependency ports."""
+"""Shared workflow state."""
 from collections.abc import Callable
-from typing import Any, Protocol, TypedDict
+from typing import Any, TypedDict
+
 
 class Observation(TypedDict):
     city: str
@@ -42,20 +43,20 @@ class State(TypedDict, total=False):
     long_residuals: list[ResidualPoint]
 
 
-class ToolInvoker(Protocol):
-    def __call__(self, name: str, **arguments: Any) -> dict[str, Any]: ...
-
-
-class ToolExecutor(Protocol):
-    def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
-
-
-class HistoryReader(Protocol):
-    def __call__(self, city: str, as_of: str, *, hours: int,
-                 observations: list[Observation]) -> list[dict[str, Any]]: ...
-
-
+ToolInvoker = Callable[..., dict[str, Any]]
+HistoryReader = Callable[..., list[dict[str, Any]]]
 IntroductionGenerator = Callable[[str], tuple[str, int, str]]
 FaultInjector = Callable[[str, Any, str, int], list[Observation]]
 NodeResult = tuple[dict[str, Any], dict[str, Any]]
 NodeHandler = Callable[[State, ToolInvoker], NodeResult]
+
+
+def chart_series(points):
+    return {
+        "timestamps": [point["timestamp"] for point in points],
+        "values": [point["pm25"] for point in points],
+        **({
+            "lower": [point["lower"] for point in points],
+            "upper": [point["upper"] for point in points],
+        } if points and "lower" in points[0] else {}),
+    }

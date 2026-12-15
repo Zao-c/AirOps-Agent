@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.agent.graph import AirOpsAgent
-from backend.agent.series import chart_series
+from backend.agent.state import chart_series
 from backend.standards import HISTORICAL_PM25_DAILY_LIMIT as THRESHOLD, HISTORICAL_PM25_MIN_DAILY_HOURS
 from backend.agent.scenarios import inject_fault
 from backend.models.features import DATA_PATH

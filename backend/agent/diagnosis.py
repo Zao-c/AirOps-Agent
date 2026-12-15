@@ -4,8 +4,7 @@ import math
 import pandas as pd
 
 from backend.tools.routes import Route
-from .series import chart_series
-from .state import NodeResult, State, ToolInvoker
+from .state import chart_series, NodeResult, State, ToolInvoker
 
 
 def residual_window(points, as_of, hours):

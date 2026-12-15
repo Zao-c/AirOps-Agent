@@ -22,17 +22,17 @@ flowchart TD
 
 ## 工作流服务边界
 
-`backend/agent/graph.py` 是 Agent 门面与 LangGraph 装配层，离线保留四节点顺序，在线增加补充证据节点与附加轨迹字段。各节点通过显式依赖接口运行，允许用轻量替身测试，避免领域服务直接依赖模型加载、LLM 客户端或数据库。
+`backend/agent/graph.py` 是 Agent 门面与 LangGraph 装配层，离线保留四节点顺序，在线增加补充证据节点与附加轨迹字段。各节点通过函数参数接收依赖，允许用轻量替身测试，避免领域服务直接依赖模型加载、LLM 客户端或数据库。
 
 | 模块 | 职责 |
 |---|---|
-| `agent/state.py` | 工作流状态、节点结果和必要依赖接口 |
+| `agent/state.py` | 工作流状态、节点结果与图表序列转换 |
 | `agent/intent.py` | 意图、时间、范围与故障注入护栏 |
 | `agent/routing.py` | 体检路由与预测工具调用 |
 | `agent/diagnosis.py` | 残差、事件候选及校准决策 |
 | `agent/briefing.py` | 预测摘要、预案检索与证据简报 |
-| `agent/series.py` | 图表序列转换 |
-| `agent/instrumentation.py` | 节点与工具轨迹采集 |
+| `agent/evidence.py` | 在线补充证据 |
+| `agent/graph.py` | 建图、运行、采集节点与工具轨迹并落盘 |
 
 预测及异常诊断规则保持稳定。`agent/evidence.py` 使用原生工具调用协议、每轮工具结果回传、JSON Schema 参数检查、重复调用与预算控制；模型自由文本不进入正式报告。城市与起报时刻由已校验状态注入，模型无法提供观测覆盖值或全污染物 AQI。在线节点只补充证据，不改变模型路由及预测结果。可通过 `python -m pytest -q tests/test_agent_services.py` 独立验证服务逻辑。
 

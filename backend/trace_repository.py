@@ -3,16 +3,11 @@ from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
-from typing import Any, Protocol
+from typing import Any
 
 
 class TraceStorageError(RuntimeError):
     """Trace storage cannot complete an operation."""
-
-
-class TraceRepository(Protocol):
-    def save(self, result: dict[str, Any]) -> None: ...
-    def get(self, trace_id: str) -> dict[str, Any] | None: ...
 
 
 class SQLiteTraceRepository:

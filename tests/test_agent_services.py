@@ -6,7 +6,7 @@ import pytest
 
 from backend.agent.briefing import synthesize
 from backend.agent.diagnosis import diagnose, review_calibration
-from backend.agent.instrumentation import record_node
+from backend.agent.graph import record_node
 from backend.agent.intent import resolve_intent
 from backend.agent.routing import route_prediction
 

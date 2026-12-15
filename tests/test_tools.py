@@ -49,7 +49,7 @@ def test_calibration_scores_before_update():
 
 def test_tool_registration_and_schema():
     names = [entry["function"]["name"] for entry in FUNCTION_SCHEMAS]
-    assert len(names) == len(set(names))
+    assert len(names) == len(set(names)) == 7
     assert set(names) == set(VALIDATORS)
     for entry in FUNCTION_SCHEMAS:
         assert entry["type"] == "function"

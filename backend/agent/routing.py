@@ -1,7 +1,6 @@
 """Select the forecast tool from data-health evidence."""
 from backend.tools.routes import Route
-from .series import chart_series
-from .state import HistoryReader, NodeResult, State, ToolInvoker
+from .state import chart_series, HistoryReader, NodeResult, State, ToolInvoker
 
 
 def route_prediction(state: State, invoke: ToolInvoker, *, history_reader: HistoryReader) -> NodeResult:
