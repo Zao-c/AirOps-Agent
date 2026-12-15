@@ -29,7 +29,8 @@ def route_next(state):
 
 class AirOpsAgent:
     def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None, trace_max_rows=None,
-                 *, trace_repository: TraceRepository | None = None, calibration_mode=None, evidence_model=None):
+                 *, trace_repository: TraceRepository | None = None, calibration_mode=None, evidence_model=None,
+                 event_correction=None):
         self.tools = AirQualityTools() if tools is None else tools
         self.text = TextGenerator(offline_mock)
         self.events = load_events() if events is None else events
@@ -37,6 +38,9 @@ class AirOpsAgent:
         self.calibration_mode = calibration_mode if calibration_mode is not None else config.get("AIROPS_DRIFT_CALIBRATION", "guarded")
         if self.calibration_mode not in ("guarded", "legacy"):
             raise ConfigurationError("AIROPS_DRIFT_CALIBRATION must be guarded or legacy.")
+        self.event_correction = event_correction if event_correction is not None else config.get("AIROPS_EVENT_CORRECTION", "candidate_only")
+        if self.event_correction not in ("candidate_only", "legacy"):
+            raise ConfigurationError("AIROPS_EVENT_CORRECTION must be candidate_only or legacy.")
         trace_config = TraceSettings.resolve(config, path=trace_db, max_rows=trace_max_rows)
         self.trace_db = trace_config.path
         self.trace_max_rows = trace_config.max_rows
@@ -51,7 +55,8 @@ class AirOpsAgent:
                               available_from=self.tools.replay_available_from,
                               inject=partial(inject_fault, frame)),
             "health_and_route": partial(route_prediction, history_reader=self.tools.get_history),
-            "reflect": partial(diagnose, events=self.events, calibration_mode=self.calibration_mode),
+            "reflect": partial(diagnose, events=self.events, calibration_mode=self.calibration_mode,
+                               event_correction=self.event_correction),
             "synthesize": partial(synthesize, introduction=self.text.introduction),
         }
         evidence_model = evidence_model if evidence_model is not None else (None if self.text.offline_mock else self.text.tool_turn)

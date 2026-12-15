@@ -293,6 +293,11 @@ function updateTrace(result) {
       detail.city,
       routes[detail.route]?.[0],
       classifications[detail.classification],
+      detail.review ? ({
+        retain_baseline: "保留基线", retain_cleaned_forecast: "采用清洗后预测",
+        apply_guarded_calibration: "校准复核通过", apply_legacy_calibration: "旧版校准实验",
+        apply_legacy_event_adjustment: "旧版事件调整实验",
+      })[detail.review.decision] : "",
       node.node === "synthesize" ? (detail.warning_level || (detail.covered ? "预案已匹配" : "预案未覆盖")) : "",
       node.node === "agent_evidence" ? ["模型 " + detail.model_turns + " 轮", "工具请求 " + detail.requested_calls + " 次", detail.status].join(" · ") : "",
       detail.decision === "refused" ? "超出覆盖" : detail.decision === "clarify" ? "需要澄清" : "",

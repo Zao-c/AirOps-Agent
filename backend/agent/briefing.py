@@ -58,6 +58,15 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
             lines.append("- 目标城市与邻城浓度差异常变化，提示可能存在观测偏移；保留基础预测并建议核查设备与局地污染。")
         elif calibration.get("method") == "lead_specific_v1" and not calibration["applied"]:
             lines.append("- 本次保留基础预测，待积累更多可验证的校准证据。")
+    review = response["reflection"].get("review", {})
+    if review.get("reason") == "retrospective_event_candidate":
+        lines.append("- 事件目录为事后候选资料，本次保留基线预测；结合独立事件记录和观测证据进一步复核。")
+    elif review.get("decision") == "apply_legacy_event_adjustment":
+        lines.append("- 当前为显式旧版事件调整实验，曲线修正属于经验情景。")
+    elif review.get("decision") == "apply_guarded_calibration":
+        lines.append(f"- 校准复核通过 {len(review['accepted_leads'])} 个提前量，其他提前量沿用基线。")
+    elif response["reflection"].get("calibration", {}).get("applied") is True and not response["reflection"]["calibration_applied"]:
+        lines.append("- 校准候选未通过最终曲线与证据一致性检查，保留基线预测。")
     lines.extend(["", "### 预案与法规依据", policies["basis"]])
     if not policies["covered"]:
         lines.append("预案库未覆盖本次检索。")

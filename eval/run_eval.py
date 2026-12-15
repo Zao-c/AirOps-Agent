@@ -197,7 +197,8 @@ def write_report(path, agent, rows, guards, offline):
     metadata = agent.tools.metadata
     direct_mode = "离线文本替身" if offline else "OpenAI 兼容接口"
     lines = [
-        "# AirOps-Agent 2024 河南留出集评测", "", "标准口径为 2024 年适用的 GB 3095-2012 / HJ 633-2012。", "",
+        "# AirOps-Agent 2024 河南留出集评测", "",
+        f"事件调整策略：{agent.event_correction}；漂移校准策略：{agent.calibration_mode}。", "", "标准口径为 2024 年适用的 GB 3095-2012 / HJ 633-2012。", "",
         f"20 条预测用例，每类 4 条。模型验证起点为 {metadata['validation_start']}，"
         f"测试起点为 {metadata['testing_start']}。所有 MAE 以原始 PM2.5 实测为标签，单位 µg/m³。"
         "缺失、故障和漂移仅注入截至预测起点的观测。两个模型组收到相同输入。"
@@ -303,11 +304,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-mock", action="store_true", dest="offline", default=True)
     mode.add_argument("--online", action="store_false", dest="offline")
-    parser.add_argument("--output", type=Path, default=ROOT / "reports/EVAL_AGENT_RUNTIME_REPORT.md")
+    parser.add_argument("--event-correction", choices=["candidate_only", "legacy"], default="candidate_only")
+    parser.add_argument("--output", type=Path, default=ROOT / "reports/EVAL_REFLECTION_REPORT.md")
     args = parser.parse_args()
     # Use a separate SQLite history for each evaluation.
     with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
-        agent = AirOpsAgent(offline_mock=args.offline, trace_db=Path(temporary) / "eval.sqlite", calibration_mode="guarded")
+        agent = AirOpsAgent(offline_mock=args.offline, trace_db=Path(temporary) / "eval.sqlite", calibration_mode="guarded", event_correction=args.event_correction)
         direct = TextGenerator(offline_mock=args.offline)
         test_start = agent.tools.metadata["testing_start"]
         cases = make_cases(load_events(), test_start, agent.tools.frame["timestamp"].max())

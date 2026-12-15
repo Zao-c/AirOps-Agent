@@ -146,7 +146,7 @@ def test_synthetic_external_event_candidate_path(tmp_path):
         offline_mock=True,
         tools=tools,
         events=[event],
-        trace_db=tmp_path / "event-trace.sqlite",
+        trace_db=tmp_path / "event-trace.sqlite", event_correction="candidate_only",
     )
     result = agent.run(
         "预测郑州未来24小时 PM2.5",
@@ -158,7 +158,15 @@ def test_synthetic_external_event_candidate_path(tmp_path):
     assert result["status"] == "ok"
     assert result["reflection"]["classification"] == "external_event"
     assert result["reflection"]["event"]["id"] == "synthetic-event-candidate"
-    assert result["corrected"] is not None
+    assert result["reflection"]["review"]["reason"] == "retrospective_event_candidate"
+    assert result["corrected"] is None
+    legacy = AirOpsAgent(offline_mock=True, tools=tools, events=[event],
+                         trace_db=tmp_path / "legacy-event.sqlite", event_correction="legacy")
+    previous = legacy.run("预测郑州未来24小时 PM2.5", city="郑州", timestamp=stamp, hours=24,
+                          observations=[{"city": "郑州", "timestamp": stamp, "pm25": 400.0}])
+    assert previous["prediction"] == result["prediction"]
+    assert previous["corrected"] is not None
+    assert previous["reflection"]["review"]["decision"] == "apply_legacy_event_adjustment"
 
 
 def test_trace_retention_keeps_newest_rows(tmp_path):

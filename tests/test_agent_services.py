@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from backend.agent.briefing import synthesize
-from backend.agent.diagnosis import diagnose
+from backend.agent.diagnosis import diagnose, review_calibration
 from backend.agent.instrumentation import record_node
 from backend.agent.intent import resolve_intent
 from backend.agent.routing import route_prediction
@@ -70,7 +70,12 @@ def test_diagnosis_accepts_only_guarded_calibration_decision(accepted):
         calls.append(name)
         if name == "trace_upstream_transport":
             return {"upstream": []}
-        return {"method": "lead_specific_v1", "applied": accepted, "forecast": [point]}
+        from backend.models.calibration import calibrate_by_lead
+        calibration_rows = [{"timestamp": (ORIGIN - timedelta(hours=i)).isoformat(),
+                             "observed": 100 + (20 if accepted or i >= 24 else -20),
+                             "predicted": 100} for i in range(120)]
+        return calibrate_by_lead({1: calibration_rows}, [point], ORIGIN,
+                                 {"status": "regional_or_model_candidate"})
 
     state = {"response": {"city": "郑州", "timestamp": STAMP, "route": "standard",
                           "health": {"sensor_fault": False}},
@@ -81,6 +86,9 @@ def test_diagnosis_accepts_only_guarded_calibration_decision(accepted):
     assert detail["classification"] == "drift"
     assert response["reflection"]["calibration_applied"] is accepted
     assert (response["corrected"] is not None) is accepted
+    assert response["reflection"]["review"]["accepted_leads"] == ([1] if accepted else [])
+    if accepted:
+        assert response["corrected"]["values"] == [80]
 
 
 def test_briefing_retrieves_policy_and_uses_forecast_evidence():
@@ -117,3 +125,78 @@ def test_instrumentation_preserves_trace_contract():
     assert entry["detail"] == {"reason": "test"}
     assert entry["tools"][0]["result"] == {"echo": 42}
     assert entry["duration_ms"] >= 0
+
+
+
+def calibration_example():
+    from backend.models.calibration import calibrate_by_lead
+    base = [{"timestamp": (ORIGIN + timedelta(hours=i)).isoformat(),
+             "pm25": 100, "lower": 80, "upper": 120} for i in (1, 2)]
+    rows = [{"timestamp": (ORIGIN - timedelta(hours=i)).isoformat(),
+             "observed": 120, "predicted": 100} for i in range(120)]
+    proposal = calibrate_by_lead({1: rows}, base, ORIGIN, {"status": "regional_or_model_candidate"})
+    return base, proposal
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("short", "invalid_forecast_length"),
+    ("timestamp", "invalid_forecast_time_axis"),
+    ("nan", "invalid_forecast_interval"),
+    ("peer", "peer_evidence_gate"),
+    ("unvalidated", "unvalidated_lead_changed"),
+    ("cutoff", "invalid_fit_cutoff"),
+    ("sample_count", "invalid_validation_evidence"),
+    ("margin", "validation_margin_failed"),
+    ("interval", "correction_mismatch"),
+])
+def test_review_rejects_inconsistent_calibration(fault, reason):
+    base, proposal = calibration_example()
+    assert review_calibration(base, proposal, ORIGIN, "guarded")["decision"] == "apply_guarded_calibration"
+    if fault == "short":
+        proposal["forecast"].pop()
+    elif fault == "timestamp":
+        proposal["forecast"][0]["timestamp"] = STAMP
+    elif fault == "nan":
+        proposal["forecast"][0]["pm25"] = float("nan")
+    elif fault == "peer":
+        proposal["evidence"]["status"] = "observation_shift_suspected"
+    elif fault == "unvalidated":
+        proposal["forecast"][1]["pm25"] += 1
+    elif fault == "cutoff":
+        proposal["lead_results"][0]["fit_cutoff"] = STAMP
+    elif fault == "sample_count":
+        proposal["lead_results"][0]["fit_count"] = 11
+    elif fault == "margin":
+        proposal["lead_results"][0]["candidate_mae"] = 19.8
+    elif fault == "interval":
+        proposal["forecast"][0]["upper"] -= 1
+    review = review_calibration(base, proposal, ORIGIN, "guarded")
+    assert review == {"decision": "retain_baseline", "reason": reason, "accepted_leads": []}
+
+
+def test_event_candidate_and_sensor_priority_do_not_trigger_drift_calibration():
+    base, _ = calibration_example()
+    rows = [{"timestamp": (ORIGIN - timedelta(hours=i)).isoformat(), "residual": 30} for i in range(24)]
+    event = {"id": "current", "cities": ["郑州"], "peak_time": STAMP, "end": STAMP, "type": "candidate"}
+    future = {**event, "id": "future", "peak_time": (ORIGIN + timedelta(hours=1)).isoformat()}
+    state = {"response": {"city": "郑州", "timestamp": STAMP, "route": "standard",
+                          "health": {"sensor_fault": False}}, "observations": [],
+             "raw_forecast": base, "residuals": rows, "long_residuals": rows}
+    calls = []
+    def invoke(name, **kwargs):
+        calls.append(name)
+        assert name == "trace_upstream_transport"
+        return {"weighted_gradient": -5, "upstream": []}
+
+    update, detail = diagnose(state, invoke, events=[future, event], calibration_mode="guarded")
+    response = update["response"]
+    assert response["reflection"]["event"]["candidate_ids"] == ["current"]
+    assert response["reflection"]["transport_evidence"] == "nonpositive_gradient"
+    assert response["reflection"]["drift_candidate"]
+    assert response["corrected"] is None
+    assert detail["review"]["reason"] == "retrospective_event_candidate"
+    assert calls == ["trace_upstream_transport"]
+    state["response"]["health"]["sensor_fault"] = True
+    update, detail = diagnose(state, fail, events=[event], calibration_mode="guarded")
+    assert detail["classification"] == "sensor_fault"
+    assert detail["review"]["decision"] == "retain_cleaned_forecast"
