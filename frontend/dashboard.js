@@ -244,7 +244,7 @@ function appendMarkup(node, text, sources) {
 
 function updateBriefing(result) {
   const container = find("briefing");
-  const sources = new Map((result.policies?.matches || []).map(match => [match.clause, match]));
+  const sources = new Map([...(result.policies?.matches || []), ...(result.policies?.supplemental_matches || [])].map(match => [match.clause, match]));
   container.replaceChildren();
   let section = container;
   let list = null;
@@ -294,6 +294,7 @@ function updateTrace(result) {
       routes[detail.route]?.[0],
       classifications[detail.classification],
       node.node === "synthesize" ? (detail.warning_level || (detail.covered ? "预案已匹配" : "预案未覆盖")) : "",
+      node.node === "agent_evidence" ? ["模型 " + detail.model_turns + " 轮", "工具请求 " + detail.requested_calls + " 次", detail.status].join(" · ") : "",
       detail.decision === "refused" ? "超出覆盖" : detail.decision === "clarify" ? "需要澄清" : "",
     ].filter(Boolean);
     if (context.length || detail.timestamp) {

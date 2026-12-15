@@ -138,3 +138,16 @@ def test_tool_output_can_inform_second_distinct_call():
     assert seen == ["search_emergency_plan", "trace_upstream_transport"]
     assert detail["status"] == "completed" and detail["model_turns"] == 3
     assert update["response"]["agent_evidence"]["transport"]["basis"] == "test"
+
+def test_reused_transport_is_not_executed_again():
+    original = state()
+    original["response"]["reflection"]["transport"] = {"upstream": [], "basis": "existing evidence"}
+    rounds = iter([{"tool_calls": [call("trace_upstream_transport", {})], "tokens": 2},
+                   {"tool_calls": [], "tokens": 1}])
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("already collected evidence was requested again")
+
+    update, detail = collect_evidence(original, forbidden, model=lambda messages, tools: next(rounds))
+    assert detail["calls"][0]["status"] == "reused"
+    assert update["response"]["agent_evidence"]["transport"] == original["response"]["reflection"]["transport"]

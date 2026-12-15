@@ -38,14 +38,19 @@ def collect_evidence(state, invoke, *, model):
     calls, records, matches, transports, seen, ids = 0, [], [], [], set(), set()
     tokens, turns, status = 0, 0, "turn_budget"
     for _ in range(MAX_TURNS):
+        turns += 1
         try:
             turn = model(messages, EVIDENCE_TOOLS)
             proposed = turn["tool_calls"]
             tokens += turn["tokens"]
+            if not isinstance(proposed, list) or any(
+                not isinstance(call, dict) or not isinstance(call.get("function"), dict)
+                for call in proposed
+            ):
+                raise ValueError("malformed tool calls")
         except (OpenAIError, ValueError, TypeError, IndexError, AttributeError, KeyError):
             status = "provider_error"
             break
-        turns += 1
         if not proposed:
             status = "completed"
             break
@@ -68,15 +73,17 @@ def collect_evidence(state, invoke, *, model):
             name, raw = fn.get("name"), fn.get("arguments")
             result, reason = {}, None
             try:
-                if call.get("type") != "function" or name not in VALIDATORS:
+                if call.get("type") != "function" or not isinstance(name, str) or name not in VALIDATORS:
                     reason = "unknown_tool"
                 elif not isinstance(raw, str) or len(raw) > 2000:
                     reason = "invalid_arguments"
                 else:
                     args = json.loads(raw)
-                    if not VALIDATORS[name].is_valid(args):
+                    if not VALIDATORS[name].is_valid(args) or (name == "search_emergency_plan" and not args["query"].strip()):
                         reason = "invalid_arguments"
                     else:
+                        if name == "search_emergency_plan":
+                            args["query"] = args["query"].strip()
                         signature = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
                         if signature in seen:
                             reason = "duplicate_call"
@@ -98,7 +105,7 @@ def collect_evidence(state, invoke, *, model):
                     transports.append(transport)
                     result = transport
                 else:
-                    policy = invoke(name, query=args["query"])
+                    policy = invoke(name, query=args["query"].strip())
                     matches.extend(policy["matches"])
                     result = {"matches": [{k: entry[k] for k in ("clause", "title", "excerpt", "source")}
                                           for entry in policy["matches"]], "basis": policy["basis"]}

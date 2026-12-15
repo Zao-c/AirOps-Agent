@@ -335,3 +335,39 @@ def test_openapi_discriminated_analysis_response(demo_client):
     result_schema = schema["paths"]["/api/analyze"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
     assert result_schema["discriminator"]["propertyName"] == "status"
     assert set(result_schema["discriminator"]["mapping"]) == {"ok", "clarify", "refused"}
+
+
+def test_agent_evidence_uses_real_tools_and_keeps_forecast_unchanged(tmp_path):
+    import json
+
+    tools = build_demo(tmp_path / "evidence-demo")
+    plain = AirOpsAgent(offline_mock=True, tools=tools, events=[], trace_db=tmp_path / "plain.sqlite")
+    observed_calls = []
+
+    def model(messages, schemas):
+        if len(messages) == 2:
+            return {"tokens": 12, "tool_calls": [{"id": "policy-1", "type": "function", "function": {
+                "name": "search_emergency_plan", "arguments": json.dumps({"query": "沙尘 适用范围"})}}]}
+        returned = json.loads(messages[-1]["content"])
+        assert messages[-1]["tool_call_id"] == "policy-1"
+        assert returned["matches"]
+        observed_calls.extend(returned["matches"])
+        return {"tokens": 7, "tool_calls": [], "content": "虚构污染数值 987654"}
+
+    agent = AirOpsAgent(offline_mock=True, tools=tools, events=[], trace_db=tmp_path / "agent.sqlite",
+                       evidence_model=model)
+    args = {"city": "郑州", "timestamp": "2024-12-16T08:00:00", "hours": 24}
+    query = "预测郑州未来24小时 PM2.5"
+    baseline, result = plain.run(query, **args), agent.run(query, **args)
+    assert baseline["prediction"] == result["prediction"]
+    assert baseline["corrected"] == result["corrected"]
+    assert baseline["route"] == result["route"]
+    assert [node["node"] for node in result["trace"]] == [
+        "intent", "health_and_route", "reflect", "agent_evidence", "synthesize"]
+    evidence_node = result["trace"][3]
+    assert evidence_node["tools"][0]["arguments"] == {"query": "沙尘 适用范围"}
+    assert [m["clause"] for m in result["agent_evidence"]["matches"]] == [m["clause"] for m in observed_calls]
+    assert result["tokens"] == 19
+    assert "987654" not in result["briefing"]
+    assert all(m["clause"] in result["briefing"] for m in result["policies"].get("supplemental_matches", []))
+    assert agent.get_trace(result["trace_id"]) == result

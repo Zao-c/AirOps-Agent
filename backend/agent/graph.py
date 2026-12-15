@@ -1,4 +1,4 @@
-"""Compose the four-node workflow and provide the public agent facade."""
+"""Compose the deterministic workflow and optional Function Calling evidence node."""
 from functools import partial
 from time import perf_counter
 from uuid import uuid4

@@ -73,7 +73,7 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
             lines.extend(["", "### Agent 补充法规证据"])
             for item in supplemental:
                 lines.append(f"- {item['title']}。{item['excerpt'] or item['text']} {item['clause']}")
-            policies = {**policies, "matches": [*policies["matches"], *supplemental]}
+            policies = {**policies, "supplemental_matches": supplemental}
         transport = evidence["transport"]
         if transport and transport["upstream"]:
             lines.extend(["", "### Agent 补充上游输送线索", transport["basis"]])
