@@ -104,3 +104,56 @@ def test_transport_requires_matching_executed_or_reused_evidence():
     call["arguments"].pop("observations")
     evidence["transport"]["basis"] = "fabricated evidence"
     assert not score_task(task, base, result, CORPUS)["transport_ok"]
+
+
+def test_report_recall_is_independent_when_other_arm_stops():
+    task, base, result = example()
+    base["trace"][0]["tools"][0]["result"]["matches"].append({"clause": GOLD})
+    base["briefing"] += GOLD
+    stopped = {"status": "refused", "briefing": "范围拒绝", "trace": []}
+    score = score_task(task, base, stopped, CORPUS)
+    assert not score["success"]
+    assert score["baseline_reported_gold"] == [GOLD]
+    assert score["agent_reported_gold"] == []
+    score = score_task(task, stopped, result, CORPUS)
+    assert not score["success"]
+    assert score["agent_reported_gold"] == [GOLD]
+    assert score["agent_retrieved_gold"] == [GOLD]
+    assert not score["prediction_invariant"]
+
+
+def test_all_pilot_tasks_run_against_real_synthetic_workflow(tmp_path):
+    from backend.agent.graph import AirOpsAgent
+    from backend.demo import build_demo
+    from backend.tools.policy import policy_sections
+
+    tasks = json.loads(TASKS.read_text(encoding="utf-8"))
+    corpus = {entry["clause"] for entry in policy_sections(TASKS.parents[1] / "data/policies")}
+    tools = build_demo(tmp_path / "pilot")
+    baseline = AirOpsAgent(offline_mock=True, tools=tools, events=[], trace_db=tmp_path / "baseline.sqlite")
+    # An explicit scripted tool-choice fixture, NOT an online model performance measurement.
+    current = None
+    invocations = []
+
+    def scripted_model(messages, schemas):
+        invocations.append(current["id"])
+        if len(messages) != 2:
+            return {"tool_calls": [], "tokens": 0, "finish_reason": "stop"}
+        calls = []
+        for name in current["required_tools"]:
+            args = {"query": " ".join(current["required_clauses"])} if name == POLICY else {}
+            calls.append({"id": "fixture-" + str(len(calls)), "type": "function",
+                          "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
+        return {"tool_calls": calls, "tokens": 0, "finish_reason": "tool_calls" if calls else "stop"}
+
+    agent = AirOpsAgent(offline_mock=True, tools=tools, events=[], trace_db=tmp_path / "agent.sqlite",
+                       evidence_model=scripted_model)
+    for task in tasks:
+        current = task
+        before = baseline.run(task["query"], **task["request"])
+        after = agent.run(task["query"], **task["request"])
+        assert before["status"] == task["status"], task["id"]
+        assert after["status"] == task["status"], task["id"]
+        score = score_task(task, before, after, corpus)
+        assert score["success"], (task["id"], score)
+    assert set(invocations) == {task["id"] for task in tasks if task["status"] == "ok"}

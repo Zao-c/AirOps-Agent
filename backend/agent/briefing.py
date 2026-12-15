@@ -97,8 +97,8 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
             lines.extend(["", "### Agent 补充上游输送线索", transport["basis"]])
             for peer in transport["upstream"][:3]:
                 lines.append(f"- {peer['city']}：距离 {peer['distance_km']} km，同期浓度 {peer['pm25']} µg/m³。")
-        if evidence["status"] == "provider_error":
-            lines.append("- 在线证据调用降级，基础模型与预案研判继续有效。")
+        if evidence["status"] != "completed":
+            lines.append(f"- 在线补充证据状态：{evidence['status']}。当前报告采用已获得的证据与基础模型结果。")
     return {"response": {**response, "policies": policies, "briefing": "\n".join(lines)}}, {
         "warning_level": policies["warning_level"], "covered": policies["covered"],
         "retrieval": policies.get("retrieval"), "llm_mode": mode, "tokens": tokens,

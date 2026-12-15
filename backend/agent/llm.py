@@ -61,11 +61,13 @@ class TextGenerator:
             model=self.model, messages=messages, tools=tools, tool_choice="auto",
             temperature=0, max_tokens=400,
         )
-        message = response.choices[0].message
+        choice = response.choices[0]
+        message = choice.message
         calls = [{"id": call.id, "type": call.type,
                   "function": {"name": call.function.name, "arguments": call.function.arguments}}
                  for call in (message.tool_calls or [])]
         return {"content": message.content, "tool_calls": calls,
+                "finish_reason": choice.finish_reason, "refusal": getattr(message, "refusal", None),
                 "tokens": response.usage.total_tokens if response.usage else 0}
 
     def direct(self, query):

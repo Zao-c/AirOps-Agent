@@ -2,6 +2,7 @@
 import json
 
 import httpx
+import pytest
 from openai import OpenAI, APIConnectionError
 
 from backend.agent.evidence import collect_evidence
@@ -151,3 +152,49 @@ def test_reused_transport_is_not_executed_again():
     update, detail = collect_evidence(original, forbidden, model=lambda messages, tools: next(rounds))
     assert detail["calls"][0]["status"] == "reused"
     assert update["response"]["agent_evidence"]["transport"] == original["response"]["reflection"]["transport"]
+
+
+@pytest.mark.parametrize("finish,has_calls,status", [
+    ("length", False, "provider_incomplete"),
+    ("length", True, "provider_incomplete"),
+    ("content_filter", False, "provider_incomplete"),
+    ("stop", True, "provider_error"),
+    ("tool_calls", False, "provider_error"),
+])
+def test_sdk_incomplete_or_inconsistent_finish_cannot_execute_or_complete(finish, has_calls, status):
+    def respond(req):
+        message = {"role": "assistant", "content": None}
+        if has_calls:
+            message["tool_calls"] = [call("search_emergency_plan", {"query": "预警"})]
+        return httpx.Response(200, json={"id": "completion", "object": "chat.completion",
+            "created": 1, "model": "test", "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}})
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("incomplete provider response executed a tool")
+
+    generator = TextGenerator(offline_mock=True)
+    with OpenAI(api_key="test", base_url="https://example.test/v1", max_retries=0,
+                http_client=httpx.Client(transport=httpx.MockTransport(respond))) as client:
+        generator.client = client
+        original = state()
+        update, detail = collect_evidence(original, forbidden, model=generator.tool_turn)
+    assert detail["status"] == status
+    assert detail["finish_reason"] == finish
+    assert detail["tokens"] == 15
+    assert update["response"]["prediction"] == original["response"]["prediction"]
+    assert update["response"]["agent_evidence"]["matches"] == []
+
+
+def test_duplicate_json_keys_and_invalid_usage_are_rejected():
+    proposal = call("search_emergency_plan", {"query": "预警"})
+    proposal["function"]["arguments"] = '{"query":"沙尘","query":"预警"}'
+    rounds = iter([{"tool_calls": [proposal], "tokens": 5}, {"tool_calls": [], "tokens": -1}])
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("ambiguous JSON executed")
+
+    _, detail = collect_evidence(state(), forbidden, model=lambda messages, tools: next(rounds))
+    assert detail["calls"][0]["reason"] == "invalid_arguments"
+    assert detail["status"] == "provider_error"
+    assert detail["tokens"] == 5

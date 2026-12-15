@@ -27,6 +27,15 @@ SYSTEM = (
 )
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
 def collect_evidence(state, invoke, *, model):
     response = state["response"]
     values = (response["corrected"] or response["prediction"])["values"]
@@ -41,18 +50,31 @@ def collect_evidence(state, invoke, *, model):
                 {"role": "user", "content": json.dumps(context, ensure_ascii=False)}]
     calls, records, matches, transports, seen, ids = 0, [], [], [], set(), set()
     tokens, turns, status = 0, 0, "turn_budget"
+    finish_reason = None
     for _ in range(MAX_TURNS):
         turns += 1
         try:
             turn = model(messages, EVIDENCE_TOOLS)
             proposed = turn["tool_calls"]
-            tokens += turn["tokens"]
+            used = turn["tokens"]
+            if type(used) is not int or used < 0:
+                raise ValueError("invalid token usage")
+            tokens += used
             if not isinstance(proposed, list) or any(
                 not isinstance(call, dict) or not isinstance(call.get("function"), dict)
                 for call in proposed
             ):
                 raise ValueError("malformed tool calls")
         except (OpenAIError, ValueError, TypeError, IndexError, AttributeError, KeyError):
+            status = "provider_error"
+            break
+        # Injected deterministic test models may omit the provider finish reason.
+        # Actual SDK responses always carry it; incomplete turns are never executed.
+        finish_reason = turn.get("finish_reason", "tool_calls" if proposed else "stop")
+        if turn.get("refusal") or finish_reason not in ("stop", "tool_calls"):
+            status = "provider_incomplete"
+            break
+        if bool(proposed) != (finish_reason == "tool_calls"):
             status = "provider_error"
             break
         if not proposed:
@@ -65,7 +87,7 @@ def collect_evidence(state, invoke, *, model):
         call_ids = [call.get("id") for call in proposed]
         if (any(not isinstance(cid, str) or not cid for cid in call_ids)
                 or len(set(call_ids)) != len(call_ids) or any(cid in ids for cid in call_ids)):
-            records.append({"status": "rejected", "reason": "invalid_call_ids"})
+            records.append({"status": "rejected", "reason": "invalid_call_ids", "count": len(proposed)})
             status = "invalid_call_ids"
             break
         ids.update(call_ids)
@@ -82,7 +104,7 @@ def collect_evidence(state, invoke, *, model):
                 elif not isinstance(raw, str) or len(raw) > 2000:
                     reason = "invalid_arguments"
                 else:
-                    args = json.loads(raw)
+                    args = json.loads(raw, object_pairs_hook=unique_json_object)
                     if not VALIDATORS[name].is_valid(args) or (name == "search_emergency_plan" and not args["query"].strip()):
                         reason = "invalid_arguments"
                     else:
@@ -131,8 +153,10 @@ def collect_evidence(state, invoke, *, model):
     for entry in matches:
         unique.setdefault(entry["clause"], entry)
     evidence = {"status": status, "turns": turns, "requested_calls": calls,
+                "finish_reason": finish_reason,
                 "calls": records, "matches": list(unique.values()), "transport": transports[0] if transports else None}
     return {"response": {**response, "agent_evidence": evidence}}, {
         "status": status, "model_turns": turns, "requested_calls": calls,
+        "finish_reason": finish_reason,
         "calls": records, "tokens": tokens,
     }

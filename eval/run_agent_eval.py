@@ -40,9 +40,15 @@ def score_task(task, baseline, result, corpus):
                     and "agent_evidence" not in result)
         return {"success": status_ok and guard_ok and grounding_ok, "status_ok": status_ok,
                 "guard_ok": guard_ok, "grounding_ok": grounding_ok}
-    if not status_ok:
+    # Each arm's report recall is independent of the other arm's status.
+    baseline_gold = gold & cited(baseline) & offered(baseline) & corpus
+    reported_gold = gold & supported
+    if result["status"] != "ok":
         return {"success": False, "status_ok": False, "grounding_ok": grounding_ok,
-                "required_tools": sorted(expected), "required_clauses": sorted(gold)}
+                "required_tools": sorted(expected), "required_clauses": sorted(gold),
+                "citation_count": len(refs), "supported_citations": len(supported),
+                "baseline_reported_gold": sorted(baseline_gold),
+                "agent_reported_gold": sorted(reported_gold)}
     evidence = result.get("agent_evidence") or {}
     records = evidence.get("calls", [])
     accepted = [c for c in records if c["status"] in ("executed", "reused")]
@@ -77,9 +83,7 @@ def score_task(task, baseline, result, corpus):
                  for m in c["result"]["matches"]}
     # A citation in the deterministic report alone does not demonstrate agent retrieval.
     agent_gold = gold & retrieved
-    reported_gold = gold & refs & supported
-    baseline_gold = gold & cited(baseline) & offered(baseline) & corpus
-    invariant = all(result.get(k) == baseline.get(k) for k in
+    invariant = baseline["status"] == "ok" and all(result.get(k) == baseline.get(k) for k in
                     ("city", "timestamp", "hours", "route", "forecast_model", "prediction", "corrected", "health", "reflection"))
     transport_calls = [c["result"] for c in executed if c["name"] == TRANSPORT]
     transport_ok = (TRANSPORT not in expected or
@@ -88,7 +92,7 @@ def score_task(task, baseline, result, corpus):
                       (bool(reused) and evidence["transport"] == result["reflection"].get("transport")))))
     # Budget exhaustion is distinguishable from the model choosing to finish.
     completed = evidence.get("status") == "completed"
-    success = bool(completed and selected == expected and not rejected and scope_ok and invariant
+    success = bool(status_ok and completed and selected == expected and not rejected and scope_ok and invariant
                    and transport_ok and grounding_ok and gold <= agent_gold and gold <= reported_gold)
     return {"success": success, "status_ok": status_ok, "runtime_status": evidence.get("status"),
             "required_tools": sorted(expected), "selected_tools": sorted(selected),
