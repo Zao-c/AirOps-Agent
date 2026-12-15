@@ -2,7 +2,7 @@
 
 ## 公开演示（推荐）
 
-在 Python 3.11 环境运行：
+在 Python 3.12 环境运行：
 
 ```bash
 python -m pip install -r requirements.txt

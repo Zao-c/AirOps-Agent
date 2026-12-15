@@ -1,7 +1,7 @@
 # AirOps-Agent
 
 [![CI](https://github.com/Zao-c/AirOps-Agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Zao-c/AirOps-Agent/actions/workflows/ci.yml)
-![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI + LangGraph](https://img.shields.io/badge/Stack-FastAPI%20%2B%20LangGraph-009688)
 ![LightGBM](https://img.shields.io/badge/ML-LightGBM%20%2B%20FAISS%20%2B%20BM25-4B8BBE)
 
@@ -88,15 +88,15 @@ flowchart LR
 
 ### 1. 公开合成演示（无需原始数据或 API 密钥）
 
-使用 Python 3.11。公开演示基于固定种子的 4 城合成数据在本地实时训练轻量 LightGBM 模型，完整运行数据体检、多模型路由、预案检索与 SQLite 轨迹记录（与下方历史回测数据相互独立，退出后自动清理临时目录）：
+使用 Python 3.12。公开演示基于固定种子的 4 城合成数据在本地实时训练轻量 LightGBM 模型，完整运行数据体检、多模型路由、预案检索与 SQLite 轨迹记录（与下方历史回测数据相互独立，退出后自动清理临时目录）：
 
 ```bash
 git clone https://github.com/Zao-c/AirOps-Agent.git
 cd AirOps-Agent
 # Windows
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 # Linux/macOS
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 # Activate the environment:
 # Windows: .\.venv\Scripts\Activate.ps1
 # Linux/macOS: source .venv/bin/activate
@@ -112,7 +112,7 @@ python -m backend.main --demo
 
 工作台：预设按需运行，支持自由文本加可选结构化城市/时刻/时长/故障参数；使用 API 返回的城市回放范围。真实模型、反思决策、输送线索与法规来源可展开查看，预测数据支持表格浏览，按 trace_id 恢复历史记录或导出 JSON。等待中的页面明确标注旧结果；停止等待或 180 秒超时仅取消客户端请求，服务端可能继续执行。导出文件含完整研判和工具数据，请按权限保管。
 
-容器与运行环境：见 [交付说明](docs/DEPLOYMENT.md)。Python 3.11 依赖版本约束来自通过 Python 测试的 Linux/Windows CI 安装记录；开发依赖独立，完整测试及容器验证进入 CI。
+容器与运行环境：见 [交付说明](docs/DEPLOYMENT.md)。Python 3.12 依赖版本约束来自 Windows 本地验证环境；开发依赖独立，完整测试及容器验证进入 CI。
 
 服务探针：`GET /health/live` 检查进程；`GET /health/ready` 检查模型加载及时间元信息（首次调用会初始化运行时）。已知 HTTP 错误在原 `detail` 之外提供稳定的 `code` 字段。`AIROPS_LLM_TIMEOUT_SECONDS`（默认 45）和 `AIROPS_LLM_MAX_RETRIES`（默认 2）配置在线模型请求预算，详见 `.env.example`。
 

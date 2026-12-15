@@ -1,6 +1,6 @@
 # 开发与运行交付
 
-Python 3.11：创建并激活虚拟环境后，运行：
+Python 3.12：创建并激活虚拟环境后，运行：
 
 ```bash
 python -m pip install -r requirements-dev.txt
@@ -9,7 +9,7 @@ python -m pytest -q -rs
 python -m backend.main --demo
 ```
 
-运行环境仅需 requirements.txt。constraints.txt 依据 2026-12-15 Linux/Windows CI 安装记录整理，固定该次依赖解析版本；属于版本约束而非 wheel 哈希锁。升级时同步更新约束并复验。浏览器测试单独安装 `python -m pip install -c constraints.txt playwright` 和 `python -m playwright install chromium`，Linux 缺少系统库时使用 --with-deps。
+运行环境仅需 requirements.txt。constraints.txt 依据 Windows Python 3.12 本地环境生成，固定该次依赖解析版本；属于版本约束而非 wheel 哈希锁。升级时同步更新约束并复验。浏览器测试单独安装 `python -m pip install -c constraints.txt playwright` 和 `python -m playwright install chromium`，Linux 缺少系统库时使用 --with-deps。
 
 ## Docker（Linux x86_64）
 

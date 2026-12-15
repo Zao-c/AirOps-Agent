@@ -55,4 +55,4 @@ flowchart TD
 
 前端仍采用原生 JavaScript + ECharts。请求生命周期使用 AbortController 和单次会话标识，避免迟到响应覆盖新任务；状态文本明确标记上次结果。工作台以已完成 API 响应为数据源展示模型、反思、RAG 证据和轨迹，支持恢复和导出，不模拟节点实时进度。Ubuntu CI 使用 Playwright + Chromium 验证真实合成服务和浏览器交互。
 
-交付层采用 Python 3.11 版本约束、独立测试依赖、非 root Docker 运行镜像和标准日志。HTTP 请求 ID 与分析 trace_id 分别记录；SQLite 保存完整证据。CI 单次完整 pytest 发现，另执行浏览器、检索消融、定向变异与真实容器验证。
+交付层采用 Python 3.12 版本约束、独立测试依赖、非 root Docker 运行镜像和标准日志。HTTP 请求 ID 与分析 trace_id 分别记录；SQLite 保存完整证据。CI 单次完整 pytest 发现，另执行浏览器、检索消融、定向变异与真实容器验证。

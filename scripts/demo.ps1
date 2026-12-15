@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Setup', 'Serve', 'Eval', 'All')]
     [string]$Action = 'All',
-    [string]$Python = '3.11',
+    [string]$Python = '3.12',
     [int]$Port = 8000,
     [switch]$Online
 )
