@@ -99,3 +99,15 @@ def test_invalid_model_output_is_rejected(output):
             return output
     with pytest.raises(ModelMetadataError, match="浓度序列"):
         predict_checked(Invalid(), np.zeros((2, len(FEATURES)), dtype=np.float32))
+
+
+def test_invalid_adapter_interval_is_rejected_at_registration(trained_demo):
+    class BadInterval(TestAdapter):
+        def interval_for(self, lead):
+            return (1.0, 20.0) if lead == 17 else super().interval_for(lead)
+
+    info = ModelInfo("standard", "test-fixture", "fixture-v1", "in-memory", FEATURE_CONTRACT,
+                     trained_demo.replay_available_from.isoformat(), False)
+    with pytest.raises(ModelMetadataError, match="区间"):
+        ModelRegistry(trained_demo.artifacts_dir, trained_demo.metadata,
+                      adapters={"standard": BadInterval(info)})

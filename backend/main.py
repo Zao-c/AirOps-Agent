@@ -87,18 +87,23 @@ def create_app(offline_mock=None, *, demo_dir=None):
         return JSONResponse(status_code=503, content={"detail": str(error),
                                                       "code": "TRACE_STORAGE_UNAVAILABLE"})
 
+    @app.exception_handler(FileNotFoundError)
+    async def missing_artifact(_request: Request, _error: FileNotFoundError):
+        return JSONResponse(status_code=503, content={"detail": "请先运行数据预处理和模型训练。",
+                                                      "code": "ARTIFACTS_UNAVAILABLE"})
+
+    @app.exception_handler(ModelMetadataError)
+    async def invalid_model(_request: Request, error: ModelMetadataError):
+        return JSONResponse(status_code=503, content={"detail": str(error),
+                                                      "code": "INVALID_MODEL_METADATA"})
+
     @lru_cache(maxsize=1)
     def build_runtime():
-        try:
-            if demo_dir is not None:
-                from backend.demo import build_demo
-                return AirOpsAgent(offline_mock=True, tools=build_demo(demo_dir),
-                                   events=[], trace_db=Path(demo_dir) / "trace.sqlite")
-            return AirOpsAgent(offline_mock=offline_mock)
-        except FileNotFoundError as error:
-            raise APIError(503, "ARTIFACTS_UNAVAILABLE", "请先运行数据预处理和模型训练。") from error
-        except ModelMetadataError as error:
-            raise APIError(503, "INVALID_MODEL_METADATA", str(error)) from error
+        if demo_dir is not None:
+            from backend.demo import build_demo
+            return AirOpsAgent(offline_mock=True, tools=build_demo(demo_dir),
+                               events=[], trace_db=Path(demo_dir) / "trace.sqlite")
+        return AirOpsAgent(offline_mock=offline_mock)
 
     def agent():
         # lru_cache alone permits duplicate concurrent first calls.
@@ -111,12 +116,7 @@ def create_app(offline_mock=None, *, demo_dir=None):
 
     @app.get("/health/ready")
     def ready():
-        try:
-            agent().tools.check_ready()
-        except FileNotFoundError as error:
-            raise APIError(503, "ARTIFACTS_UNAVAILABLE", "请先运行模型训练。") from error
-        except ModelMetadataError as error:
-            raise APIError(503, "INVALID_MODEL_METADATA", str(error)) from error
+        agent().tools.check_ready()
         return {"status": "ready"}
 
     @app.get("/", include_in_schema=False)
@@ -138,12 +138,7 @@ def create_app(offline_mock=None, *, demo_dir=None):
 
     @app.get("/api/models")
     def models():
-        try:
-            return {"models": agent().tools.describe_models()}
-        except FileNotFoundError as error:
-            raise APIError(503, "ARTIFACTS_UNAVAILABLE", "请先运行模型训练。") from error
-        except ModelMetadataError as error:
-            raise APIError(503, "INVALID_MODEL_METADATA", str(error)) from error
+        return {"models": agent().tools.describe_models()}
 
     @app.get("/api/tools")
     def tools():
@@ -165,13 +160,8 @@ def create_app(offline_mock=None, *, demo_dir=None):
 
     @app.post("/api/analyze", response_model=AnalysisResult, response_model_exclude_unset=True)
     def analyze(request: AnalysisRequest):
-        try:
-            result = agent().run(**request.model_dump())
-            return {**result, "data_mode": "synthetic" if demo_dir is not None else "historical"}
-        except FileNotFoundError as error:
-            raise APIError(503, "ARTIFACTS_UNAVAILABLE", "未找到训练好的模型，请先运行模型训练。") from error
-        except ModelMetadataError as error:
-            raise APIError(503, "INVALID_MODEL_METADATA", str(error)) from error
+        result = agent().run(**request.model_dump())
+        return {**result, "data_mode": "synthetic" if demo_dir is not None else "historical"}
 
     @app.get("/api/traces/{trace_id}", response_model=AnalysisResult, response_model_exclude_unset=True)
     def get_trace(trace_id: str):

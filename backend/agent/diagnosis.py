@@ -3,7 +3,6 @@ import math
 
 import pandas as pd
 
-from backend.models.calibration import MAX_CORRECTION, MIN_SAMPLES, VALIDATION_HOURS
 from backend.tools.routes import Route
 from .series import chart_series
 from .state import NodeResult, State, ToolInvoker
@@ -19,75 +18,38 @@ def finite_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def review_calibration(baseline, calibration, as_of, mode):
-    """Verify the candidate at the application boundary; keep the original on failure.
-
-    Per-lead evidence is checked against the declared algorithm contract. This
-    checks internal consistency, not independent future forecast accuracy.
-    """
-    if mode == "guarded":
-        if calibration.get("applied") is not True:
-            return {"decision": "retain_baseline", "reason": calibration.get("reason", "not_validated"),
-                    "accepted_leads": []}
-    else:
-        before, after = calibration.get("before_mae"), calibration.get("after_mae")
-        if not (finite_number(before) and finite_number(after) and 0 <= after < before):
-            return {"decision": "retain_baseline", "reason": "legacy_validation_gate", "accepted_leads": []}
-
+def review_calibration(baseline, calibration, mode):
+    """Apply the trusted algorithm's decision, checking the curve contract once."""
     def reject(reason):
         return {"decision": "retain_baseline", "reason": reason, "accepted_leads": []}
 
-    candidate = calibration.get("forecast")
-    if not isinstance(candidate, list) or len(candidate) != len(baseline):
+    if mode == "guarded":
+        if not calibration["applied"]:
+            return reject(calibration["reason"])
+        # The algorithm owns evidence, fit cutoffs, sample counts and thresholds.
+        accepted = [entry["lead_hours"] for entry in calibration["lead_results"] if entry["accepted"]]
+        if not accepted:
+            return reject("no_validated_leads")
+        decision, reason = "apply_guarded_calibration", "validated_leads"
+    else:
+        before, after = calibration["before_mae"], calibration["after_mae"]
+        if not (finite_number(before) and finite_number(after) and 0 <= after < before):
+            return reject("legacy_validation_gate")
+        accepted = list(range(1, len(baseline) + 1))
+        decision, reason = "apply_legacy_calibration", "legacy_validation_gate_passed"
+
+    candidate = calibration["forecast"]
+    if len(candidate) != len(baseline):
         return reject("invalid_forecast_length")
-    for old, new in zip(baseline, candidate, strict=True):
-        if not isinstance(new, dict) or new.get("timestamp") != old["timestamp"]:
+    for lead, (old, new) in enumerate(zip(baseline, candidate, strict=True), 1):
+        if new["timestamp"] != old["timestamp"]:
             return reject("invalid_forecast_time_axis")
-        values = [new.get(key) for key in ("lower", "pm25", "upper")]
+        values = [new[key] for key in ("lower", "pm25", "upper")]
         if not all(finite_number(value) for value in values) or not 0 <= values[0] <= values[1] <= values[2]:
             return reject("invalid_forecast_interval")
-
-    if mode == "legacy":
-        return {"decision": "apply_legacy_calibration", "reason": "legacy_validation_gate_passed",
-                "accepted_leads": list(range(1, len(baseline) + 1))}
-
-    if calibration.get("evidence", {}).get("status") != "regional_or_model_candidate":
-        return reject("peer_evidence_gate")
-    details = calibration.get("lead_results")
-    if not isinstance(details, list) or len(details) != len(baseline):
-        return reject("missing_lead_evidence")
-    accepted = []
-    for lead, (old, new, detail) in enumerate(zip(baseline, candidate, details, strict=True), 1):
-        if not isinstance(detail, dict) or detail.get("lead_hours") != lead:
-            return reject("invalid_lead_evidence")
-        if detail.get("accepted") is False:
-            if new != old:
-                return reject("unvalidated_lead_changed")
-            continue
-        if detail.get("accepted") is not True:
-            return reject("invalid_lead_evidence")
-        fit, validation = detail.get("fit_count"), detail.get("validation_count")
-        before, after = detail.get("before_mae"), detail.get("candidate_mae")
-        delta = detail.get("correction")
-        cutoff = pd.Timestamp(as_of) - pd.Timedelta(hours=VALIDATION_HOURS - 1 + lead)
-        if detail.get("fit_cutoff") != cutoff.isoformat():
-            return reject("invalid_fit_cutoff")
-        if (type(fit) is not int or type(validation) is not int
-                or min(fit, validation) < MIN_SAMPLES or validation > VALIDATION_HOURS
-                or not all(finite_number(v) for v in (before, after, delta))
-                or after < 0 or before < 0 or abs(delta) > MAX_CORRECTION):
-            return reject("invalid_validation_evidence")
-        # The tool publishes scores/corrections rounded to three decimals.
-        if before - after + 0.002 < max(0.5, 0.05 * before):
-            return reject("validation_margin_failed")
-        for field in ("pm25", "lower", "upper"):
-            if abs(new[field] - max(0.0, old[field] + delta)) > 0.002:
-                return reject("correction_mismatch")
-        accepted.append(lead)
-    if not accepted:
-        return reject("no_validated_leads")
-    return {"decision": "apply_guarded_calibration", "reason": "lead_evidence_verified",
-            "accepted_leads": accepted}
+        if lead not in accepted and new != old:
+            return reject("unvalidated_lead_changed")
+    return {"decision": decision, "reason": reason, "accepted_leads": accepted}
 
 
 def diagnose(state: State, invoke: ToolInvoker, *, events, calibration_mode: str,
@@ -138,8 +100,6 @@ def diagnose(state: State, invoke: ToolInvoker, *, events, calibration_mode: str
         gradient = transport.get("weighted_gradient")
         reflection["transport_evidence"] = ("positive_gradient" if gradient > 0 else "nonpositive_gradient") if finite_number(gradient) else "unavailable"
         if matched_event:
-            trigger = float(recent.median()) if len(recent) else median
-            bound = min(30.0, abs(trigger) * 0.5)
             reflection.update(
                 classification="external_event",
                 reason="近期残差异常与实测突增时段重叠，成因仍需独立证据核实。",
@@ -154,6 +114,8 @@ def diagnose(state: State, invoke: ToolInvoker, *, events, calibration_mode: str
             )
             if event_correction == "legacy":
                 # Explicit experimental reproduction of the previous event heuristic.
+                trigger = float(recent.median()) if len(recent) else median
+                bound = min(30.0, abs(trigger) * 0.5)
                 reflection["correction_range"] = [round(-bound, 2), round(bound, 2)]
                 corrected = []
                 for offset, point in enumerate(state["raw_forecast"], start=1):
@@ -171,7 +133,7 @@ def diagnose(state: State, invoke: ToolInvoker, *, events, calibration_mode: str
                 calibration = invoke("calibrate_lead_specific", **transport_args,
                                      forecast=state["raw_forecast"],
                                      model="standard" if response["route"] == Route.STANDARD else "robust")
-            review = review_calibration(state["raw_forecast"], calibration, as_of, calibration_mode)
+            review = review_calibration(state["raw_forecast"], calibration, calibration_mode)
             accepted = review["decision"] in ("apply_guarded_calibration", "apply_legacy_calibration")
             corrected = calibration["forecast"] if accepted else None
             reflection.update(

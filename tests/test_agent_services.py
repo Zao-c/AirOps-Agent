@@ -142,35 +142,23 @@ def calibration_example():
     ("short", "invalid_forecast_length"),
     ("timestamp", "invalid_forecast_time_axis"),
     ("nan", "invalid_forecast_interval"),
-    ("peer", "peer_evidence_gate"),
     ("unvalidated", "unvalidated_lead_changed"),
-    ("cutoff", "invalid_fit_cutoff"),
-    ("sample_count", "invalid_validation_evidence"),
-    ("margin", "validation_margin_failed"),
-    ("interval", "correction_mismatch"),
+    ("interval", "invalid_forecast_interval"),
 ])
 def test_review_rejects_inconsistent_calibration(fault, reason):
     base, proposal = calibration_example()
-    assert review_calibration(base, proposal, ORIGIN, "guarded")["decision"] == "apply_guarded_calibration"
+    assert review_calibration(base, proposal, "guarded")["decision"] == "apply_guarded_calibration"
     if fault == "short":
         proposal["forecast"].pop()
     elif fault == "timestamp":
         proposal["forecast"][0]["timestamp"] = STAMP
     elif fault == "nan":
         proposal["forecast"][0]["pm25"] = float("nan")
-    elif fault == "peer":
-        proposal["evidence"]["status"] = "observation_shift_suspected"
     elif fault == "unvalidated":
         proposal["forecast"][1]["pm25"] += 1
-    elif fault == "cutoff":
-        proposal["lead_results"][0]["fit_cutoff"] = STAMP
-    elif fault == "sample_count":
-        proposal["lead_results"][0]["fit_count"] = 11
-    elif fault == "margin":
-        proposal["lead_results"][0]["candidate_mae"] = 19.8
     elif fault == "interval":
-        proposal["forecast"][0]["upper"] -= 1
-    review = review_calibration(base, proposal, ORIGIN, "guarded")
+        proposal["forecast"][0]["upper"] = proposal["forecast"][0]["pm25"] - 1
+    review = review_calibration(base, proposal, "guarded")
     assert review == {"decision": "retain_baseline", "reason": reason, "accepted_leads": []}
 
 
