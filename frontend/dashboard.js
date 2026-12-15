@@ -6,9 +6,9 @@ const routes = {
 
 const classifications = {
   none: "未归因",
-  external_event: "外部事件候选",
-  sensor_fault: "观测异常候选",
-  drift: "持续漂移候选",
+  external_event: "突发外部事件",
+  sensor_fault: "传感器故障",
+  drift: "持续漂移",
 };
 
 const scenarioTones = {
@@ -26,12 +26,6 @@ const find = id => document.getElementById(id);
 const chart = echarts.init(find("chart"));
 const scenarioList = find("scenarios");
 const form = find("query-form");
-const traceForm = find("trace-form");
-let activeRequest = null;
-let currentResult = null;
-let cityRanges = {};
-let initialized = false;
-const REQUEST_TIMEOUT_MS = 180000;
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -59,15 +53,9 @@ function appendReadings(node, text) {
 
 async function request(path, options) {
   const response = await fetch(path, options);
-  let payload;
-  try {
-    payload = await response.json();
-  } catch (error) {
-    throw new Error(`服务返回异常响应（HTTP ${response.status}），请重试。`);
-  }
+  const payload = await response.json();
   if (!response.ok) {
-    throw new Error(typeof payload?.detail === "string" ? payload.detail :
-      response.status === 422 ? "请检查研判参数后重试。" : `请求失败（HTTP ${response.status}），请重试。`);
+    throw new Error(typeof payload.detail === "string" ? payload.detail : "请求参数有误。");
   }
   return payload;
 }
@@ -77,7 +65,7 @@ function updateSituation(result) {
   const forecast = ok ? (result.corrected || result.prediction) : null;
   const last = ok ? result.history.values.findLastIndex(value => value != null) : -1;
   const latestTime = result.history?.timestamps[last];
-  const flagged = result.health?.faulty_timestamps?.includes(latestTime);
+  const flagged = result.health?.faulty_timestamps.includes(latestTime);
   const peak = forecast ? Math.max(...forecast.values) : null;
   const [route, tone] = routes[result.route] || ["—", ""];
   const warning = result.policies?.warning_level;
@@ -109,7 +97,7 @@ function updateChart(result) {
   const corrected = result?.corrected;
   const faults = new Set(result?.health?.faulty_timestamps);
   const fullTimes = [...(history?.timestamps || []), ...(baseline?.timestamps || [])];
-  const times = fullTimes;
+  const times = fullTimes.map(value => formatTime(value, true));
   const series = [];
   const faultValues = new Map();
 
@@ -186,7 +174,7 @@ function updateChart(result) {
     grid: { top: 35, left: 52, right: 22, bottom: 55 },
     xAxis: {
       type: "category", data: times, boundaryGap: false,
-      axisLabel: { ...axisLabel, formatter: value => formatTime(value, true), hideOverlap: true, alignMinLabel: "left", alignMaxLabel: "right" },
+      axisLabel: { ...axisLabel, hideOverlap: true, alignMinLabel: "left", alignMaxLabel: "right" },
       axisLine: { lineStyle: { color: "#34465e" } }, axisTick: { show: false },
     },
     yAxis: {
@@ -198,7 +186,7 @@ function updateChart(result) {
       borderColor: "#415674", textStyle: { color: "#e0ecff", fontFamily: mono },
       axisPointer: { lineStyle: { color: "#7692a9", type: "dashed" } },
       formatter: points => {
-        const index = points[0]?.dataIndex ?? -1;
+        const index = times.indexOf(points[0]?.axisValue);
         const names = ["历史实测", "基线预测", "校准预测"];
         const rows = points.filter(point => names.includes(point.seriesName) && point.value != null)
           .map(point => `${point.seriesName}  ${point.value.toFixed(1)} µg/m³`);
@@ -225,15 +213,6 @@ function updateChart(result) {
   }, { notMerge: true });
 }
 
-function safeSource(value) {
-  try {
-    const url = new URL(value);
-    return ["https:", "http:"].includes(url.protocol) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 function appendMarkup(node, text, sources) {
   const tokens = text.split(/(\*\*[^*]+\*\*|\[(?:GB3095|HJ633|河南预案)-§[^\]]+\])/g);
   for (const token of tokens) {
@@ -243,15 +222,10 @@ function appendMarkup(node, text, sources) {
       node.append(strong);
     } else if (token.startsWith("[") && token.includes("§")) {
       const source = sources.get(token);
-      const href = safeSource(source?.source);
-      const citation = element(href ? "a" : "span", token.slice(1, -1), "citation");
-      const ranks = source?.retrieval;
-      const labels = [source?.title || token, source?.match_type === "required" ? "业务必需条款" : "相关检索",
-        ranks?.faiss_rank ? "FAISS #" + ranks.faiss_rank : "", ranks?.bm25_rank ? "BM25 #" + ranks.bm25_rank : "",
-        source?.source_file ? source.source_file + ":" + source.source_line : ""].filter(Boolean);
-      citation.title = labels.join(" · ");
-      if (href) {
-        citation.href = href;
+      const citation = element(source?.source ? "a" : "span", token.slice(1, -1), "citation");
+      citation.title = source?.title || token;
+      if (source?.source) {
+        citation.href = source.source;
         citation.target = "_blank";
         citation.rel = "noopener noreferrer";
       }
@@ -264,7 +238,7 @@ function appendMarkup(node, text, sources) {
 
 function updateBriefing(result) {
   const container = find("briefing");
-  const sources = new Map([...(result.policies?.matches || []), ...(result.policies?.supplemental_matches || [])].map(match => [match.clause, match]));
+  const sources = new Map((result.policies?.matches || []).map(match => [match.clause, match]));
   container.replaceChildren();
   let section = container;
   let list = null;
@@ -279,13 +253,14 @@ function updateBriefing(result) {
       list.append(item);
     } else {
       list = null;
-      if (line === "### 预案与法规依据" || line === "### Agent 补充法规证据") {
+      if (line.startsWith("### ") && sources.size) {
+        const badges = element("div", undefined, "clause-cards");
+        for (const clause of sources.keys()) appendMarkup(badges, clause, sources);
         section = element("details", undefined, "policy-detail");
         section.append(element("summary", line.slice(4)));
-        container.append(section);
+        container.append(badges, section);
       } else if (line) {
         const heading = line.startsWith("#");
-        if (heading) section = container;
         const block = element(heading ? "h3" : "p");
         appendMarkup(block, line.replace(/^#+\s*/, ""), sources);
         section.append(block);
@@ -297,12 +272,6 @@ function updateBriefing(result) {
 function updateTrace(result) {
   const timeline = find("timeline");
   setText("time-total", `${result.duration_ms.toFixed(0)} ms · ${result.tokens} token`);
-  const summary = find("trace-summary");
-  summary.hidden = false;
-  const totalTools = result.trace.reduce((total, node) => total + node.tools.length, 0);
-  summary.replaceChildren(element("span", result.trace.length + " 个已记录节点"),
-    element("span", totalTools + " 次实际工具执行"),
-    element("span", result.agent_evidence ? "Function Calling" : "确定性工作流"));
   timeline.replaceChildren();
   find("trace-empty").hidden = result.trace.length > 0;
   for (const node of result.trace) {
@@ -317,15 +286,8 @@ function updateTrace(result) {
     const context = [
       detail.city,
       routes[detail.route]?.[0],
-      detail.model ? detail.model.family + " · " + detail.model.version.slice(0, 8) : "",
       classifications[detail.classification],
-      detail.review ? ({
-        retain_baseline: "保留基线", retain_cleaned_forecast: "采用清洗后预测",
-        apply_guarded_calibration: "校准复核通过", apply_legacy_calibration: "旧版校准实验",
-        apply_legacy_event_adjustment: "旧版事件调整实验",
-      })[detail.review.decision] : "",
       node.node === "synthesize" ? (detail.warning_level || (detail.covered ? "预案已匹配" : "预案未覆盖")) : "",
-      node.node === "agent_evidence" ? ["模型 " + detail.model_turns + " 轮", "工具请求 " + detail.requested_calls + " 次", detail.status].join(" · ") : "",
       detail.decision === "refused" ? "超出覆盖" : detail.decision === "clarify" ? "需要澄清" : "",
     ].filter(Boolean);
     if (context.length || detail.timestamp) {
@@ -333,15 +295,6 @@ function updateTrace(result) {
       tags.append(...context.map(label => element("span", label, "tag")));
       if (detail.timestamp) tags.append(element("time", formatTime(detail.timestamp), "tag mono"));
       card.append(tags);
-    }
-    const calls = detail.calls || [];
-    if (node.node === "agent_evidence" && calls.length) {
-      const list = element("ul", undefined, "call-list");
-      for (const call of calls) {
-        const labels = { executed: "已执行", reused: "复用证据", rejected: "拒绝" };
-        list.append(element("li", [call.name || "调用批次", labels[call.status] || call.status, call.reason].filter(Boolean).join(" · ")));
-      }
-      card.append(list);
     }
     if (detail.reason) {
       const reason = element("p", undefined, "step-reason");
@@ -370,241 +323,68 @@ function updateTrace(result) {
   }
 }
 
-const reviewLabels = {
-  retain_baseline: "保留基线", retain_cleaned_forecast: "采用清洗后预测",
-  apply_guarded_calibration: "采用复核后校准", apply_legacy_calibration: "旧版校准实验",
-  apply_legacy_event_adjustment: "旧版事件调整实验",
-};
-const reviewReasons = {
-  residual_gate_not_triggered: "残差处于常规范围", health_gate_priority: "观测体检优先",
-  retrospective_event_candidate: "事后事件目录仅作候选解释", insufficient_diagnostic_evidence: "诊断证据待补充",
-  lead_evidence_verified: "提前量证据一致性复核通过", explicit_experimental_mode: "显式实验策略",
-  legacy_validation_gate_passed: "旧版历史验证门槛通过",
-};
-
-function evidenceSection(title, values) {
-  const section = element("section", undefined, "evidence-section");
-  section.append(element("h3", title));
-  const list = element("dl", undefined, "evidence-grid");
-  for (const [key, value] of values) {
-    list.append(element("dt", key), element("dd", String(value ?? "—")));
-  }
-  section.append(list);
-  return section;
-}
-
-function updateEvidence(result) {
-  const container = find("evidence");
-  container.replaceChildren();
-  find("evidence-count").textContent = "";
-  if (result.status !== "ok") {
-    container.append(element("p", "任务在范围校验阶段结束；可按提示修改请求。", "hint"));
-    return;
-  }
-  const model = result.forecast_model;
-  if (model) {
-    container.append(evidenceSection("预测模型", [
-      ["调度槽位", model.key], ["模型家族", model.family], ["版本", model.version.slice(0, 12)],
-      ["回放边界", formatTime(model.available_from)], ["区间水平", (100 * model.interval_level).toFixed(0) + "%（经验区间）"],
-    ]));
-  }
-  const reflection = result.reflection;
-  const review = reflection.review;
-  container.append(evidenceSection("Reflection 决策", [
-    ["诊断", classifications[reflection.classification] || reflection.classification],
-    ["决策", reviewLabels[review?.decision] || review?.decision || "历史记录"],
-    ["理由", reviewReasons[review?.reason] || review?.reason || reflection.reason],
-    ["复核通过提前量", review?.accepted_leads?.length ?? "—"],
-    ["24h 提前量残差中位数", reflection.median_residual == null ? "—" : reflection.median_residual + " µg/m³"],
-  ]));
-  const transport = result.agent_evidence?.transport || reflection.transport;
-  if (transport) {
-    const section = evidenceSection("输送线索", [["加权浓度梯度", transport.weighted_gradient ?? "—"],
-      ["同期风向", transport.wind_direction == null ? "—" : transport.wind_direction + "°"],
-      ["依据", transport.basis]]);
-    const list = element("ul", undefined, "call-list");
-    for (const peer of transport.upstream || []) {
-      list.append(element("li", peer.city + " · " + peer.distance_km + " km · " + peer.pm25 + " µg/m³"));
-    }
-    section.append(list);
-    container.append(section);
-  }
-  const entries = [...(result.policies?.matches || []), ...(result.policies?.supplemental_matches || [])];
-  const unique = [...new Map(entries.map(item => [item.clause, item])).values()];
-  find("evidence-count").textContent = unique.length + " 条法规证据";
-  const section = element("section", undefined, "evidence-section");
-  section.append(element("h3", "法规与检索证据"));
-  for (const item of unique) {
-    const card = element("details", undefined, "evidence-card");
-    const meta = item.retrieval || {};
-    card.append(element("summary", item.clause + " " + item.title));
-    const tags = [item.match_type === "required" ? "业务必需" : item.match_type === "exact_reference" ? "精确编号" : "相关检索",
-      meta.faiss_rank ? "FAISS #" + meta.faiss_rank : "", meta.bm25_rank ? "BM25 #" + meta.bm25_rank : "",
-      meta.rank ? "融合 #" + meta.rank : ""].filter(Boolean);
-    card.append(element("p", tags.join(" · "), "hint"),
-      element("pre", item.summary || item.text || item.excerpt || "", "evidence-text"));
-    if (item.source_file) card.append(element("p", item.source_file + ":" + item.source_line, "mono hint"));
-    const href = safeSource(item.source);
-    if (href) {
-      const link = element("a", "查看条款来源", "source-link");
-      link.href = href;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      card.append(link);
-    }
-    section.append(card);
-  }
-  if (!unique.length) section.append(element("p", "当前检索覆盖待补充。", "hint"));
-  container.append(section);
-}
-
-function updateForecastData(result) {
-  const holder = find("forecast-table");
-  holder.replaceChildren();
-  find("forecast-data").hidden = result.status !== "ok";
-  if (result.status !== "ok") return;
-  const table = element("table");
-  const header = element("thead"), row = element("tr");
-  const labels = ["北京时间", "基线", ...(result.corrected ? ["校准"] : []), "下界", "上界"];
-  for (const label of labels) row.append(element("th", label));
-  header.append(row);
-  table.append(header);
-  const body = element("tbody"), bounds = result.corrected || result.prediction;
-  result.prediction.timestamps.forEach((stamp, i) => {
-    const tr = element("tr");
-    const values = [formatTime(stamp), result.prediction.values[i].toFixed(1),
-      ...(result.corrected ? [result.corrected.values[i].toFixed(1)] : []),
-      bounds.lower[i].toFixed(1), bounds.upper[i].toFixed(1)];
-    for (const value of values) tr.append(element("td", value));
-    body.append(tr);
-  });
-  table.append(body);
-  holder.append(table);
-}
-
 function render(result) {
   const ok = result.status === "ok";
-  find("data-mode").textContent = result.data_mode === "synthetic" ? "合成数据演示 · 非真实观测" : "2024 年历史回放";
-  find("forecast-title").replaceChildren(...(ok ? [result.city + " · "] : []),
+  if (result.data_mode === "synthetic") {
+    find("data-mode").textContent = "合成数据演示 · 非真实观测";
+  }
+  find("forecast-title").replaceChildren(...(ok ? [`${result.city} · `] : []),
     element("span", "PM2.5", "mono"), "浓度趋势");
   find("forecast-subtitle").replaceChildren("逐小时观测", ...(ok ? [
-    " / ", element("span", result.hours + "h", "mono"), " 预测",
+    " / ", element("span", `${result.hours}h`, "mono"), " 预测",
   ] : ["与预测"]));
   setText("status", ok ? "研判完成" : result.status === "refused" ? "超出覆盖" : "需要澄清", ok ? "good" : "fair");
   updateSituation(result);
   updateChart(result);
   updateBriefing(result);
   updateTrace(result);
-  updateEvidence(result);
-  updateForecastData(result);
-  currentResult = result;
-  find("export-result").disabled = false;
-  find("result-identity").hidden = false;
-  setText("result-identity", "Trace · " + result.trace_id);
-  find("trace-id").value = result.trace_id;
 }
 
-function setBusy(busy) {
-  for (const button of [...scenarioList.querySelectorAll("button"), form.querySelector("[type=submit]"), traceForm.querySelector("button")]) {
-    button.disabled = busy || !initialized;
-  }
-  find("cancel-run").hidden = !busy;
-  find("export-result").disabled = busy || !currentResult;
-  find("query-form").setAttribute("aria-busy", String(busy));
-}
-
-function labelPrevious(message, tone = "fair") {
-  setText("status", currentResult ? "上次结果" : "等待运行", tone);
-  setText("request-note", message + (currentResult ? " 页面保留上次完成的结果。" : ""));
-}
-
-function cancelRequest(message) {
-  if (!activeRequest) return;
-  const session = activeRequest;
-  activeRequest = null;
-  clearTimeout(session.timer);
-  session.controller.abort();
-  setBusy(false);
-  labelPrevious(message);
-}
-
-async function run(path, body, button, method = "POST") {
-  if (activeRequest || !initialized) return;
-  const session = { controller: new AbortController(), timer: null };
-  activeRequest = session;
-  setBusy(true);
-  setText("status", currentResult ? "等待新结果 · 上次结果" : "等待响应", "fair");
-  setText("request-note", "等待服务响应；完成后展示实际执行轨迹。停止等待仅取消浏览器请求。");
-  session.timer = setTimeout(() => {
-    if (activeRequest === session) cancelRequest("等待超时，可重新发起研判。");
-  }, REQUEST_TIMEOUT_MS);
+async function run(path, body, button) {
+  const buttons = [...scenarioList.querySelectorAll("button"), form.querySelector("button")];
+  buttons.forEach(item => item.disabled = true);
+  setText("status", "研判中", "fair");
   try {
     const result = await request(path, {
-      method, signal: session.controller.signal,
+      method: "POST",
       ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     });
-    if (activeRequest !== session) return;
     render(result);
     scenarioList.querySelectorAll(".scenario").forEach(item => {
       item.setAttribute("aria-pressed", String(item === button));
     });
-    setText("request-note", method === "GET" ? "已恢复所选历史轨迹。" : "本次研判已返回，可查看证据及执行轨迹。");
   } catch (error) {
-    if (activeRequest === session) labelPrevious(error.message || "连接异常，请重试。", "moderate");
+    setText("status", error.message, "moderate");
   } finally {
-    clearTimeout(session.timer);
-    if (activeRequest === session) {
-      activeRequest = null;
-      setBusy(false);
-    }
+    buttons.forEach(item => item.disabled = false);
   }
 }
 
-function updateCityRange() {
-  const range = cityRanges[find("target-city").value];
-  const time = find("target-time");
-  time.min = range?.min?.slice(0, 16) || "";
-  time.max = range?.max?.slice(0, 16) || "";
-  find("city-range").textContent = range ? formatTime(range.min) + " 至 " + formatTime(range.max) : "起报范围随目标城市确定。";
-}
-
 async function initialize() {
-  setBusy(false);
+  const submit = form.querySelector("button");
+  submit.disabled = true;
   try {
-    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const [scenarios, health] = await Promise.all([request("/api/scenarios", { signal }), request("/api/health", { signal })]);
+    const [scenarios, health] = await Promise.all([request("/api/scenarios"), request("/api/health")]);
     const synthetic = health.data_mode === "synthetic";
-    if (health.model_available_from) {
-      find("replay-range").textContent = "最早起报：" + formatTime(health.model_available_from) + "（北京时间）";
-    }
-    cityRanges = health.city_ranges || {};
-    for (const city of Object.keys(cityRanges)) {
-      const option = element("option", city);
-      option.value = city;
-      find("target-city").append(option);
-    }
-    updateCityRange();
-    find("data-mode").textContent = synthetic ? "合成数据演示 · 非真实观测" : "2024 年历史回放 / " + Object.keys(cityRanges).length + " 城";
-    setText("service-status", synthetic ? "合成演示" : health.offline_mock ? "离线回放" : "在线 Agent", "good");
+    find("data-mode").textContent = synthetic ? "合成数据演示 · 非真实观测" : "2024 年历史回放 / 18 城";
+    setText("service-status", synthetic ? "合成演示" : health.offline_mock ? "离线回放" : "服务在线", "good");
     for (const scenario of scenarios) {
       const button = element("button", undefined, "scenario");
       button.type = "button";
-      button.dataset.scenario = scenario.id;
       button.dataset.tone = scenarioTones[scenario.id] || "";
       button.setAttribute("aria-pressed", "false");
       const description = element("span");
       appendReadings(description, scenario.description);
       button.append(element("strong", scenario.title), description);
-      button.addEventListener("click", () => run("/api/scenarios/" + encodeURIComponent(scenario.id), null, button));
+      button.addEventListener("click", () => run(`/api/scenarios/${scenario.id}`, null, button));
       scenarioList.append(button);
     }
-    initialized = true;
-    setText("request-note", "服务就绪，选择预设或提交自由研判。");
+    if (scenarios.length) await run(`/api/scenarios/${scenarios[0].id}`, null, scenarioList.firstElementChild);
   } catch (error) {
-    labelPrevious(error.message || "初始化异常，请刷新页面。", "moderate");
-    setText("service-status", "连接异常 · 可刷新重试", "moderate");
+    setText("status", error.message, "moderate");
+    setText("service-status", "连接异常", "moderate");
   } finally {
-    setBusy(false);
+    submit.disabled = false;
   }
 }
 
@@ -616,33 +396,9 @@ form.addEventListener("submit", event => {
     query.reportValidity();
     return;
   }
-  const body = { query: query.value.trim() };
-  for (const [id, field] of [["target-city", "city"], ["target-time", "timestamp"], ["target-hours", "hours"], ["target-fault", "fault"]]) {
-    const value = find(id).value;
-    if (value) body[field] = field === "hours" ? Number(value) : value;
-  }
-  run("/api/analyze", body);
+  run("/api/analyze", { query: query.value.trim() });
 });
 find("query").addEventListener("input", event => event.target.setCustomValidity(""));
-find("target-city").addEventListener("change", updateCityRange);
-find("cancel-run").addEventListener("click", () => cancelRequest("已停止等待；服务端可能仍在完成任务。"));
-traceForm.addEventListener("submit", event => {
-  event.preventDefault();
-  const id = find("trace-id").value.trim();
-  if (id) run("/api/traces/" + encodeURIComponent(id), null, null, "GET");
-});
-find("export-result").addEventListener("click", () => {
-  if (!currentResult || activeRequest) return;
-  const blob = new Blob([JSON.stringify(currentResult, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = element("a");
-  link.href = url;
-  link.download = "airops-" + currentResult.trace_id + ".json";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
 new ResizeObserver(() => chart.resize()).observe(find("chart"));
 updateChart(null);
 initialize();

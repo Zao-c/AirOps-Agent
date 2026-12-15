@@ -1,16 +1,23 @@
 """OpenAI-compatible text generation with a deterministic offline substitute."""
+import os
+from pathlib import Path
 from urllib.parse import urlparse
 
-from openai import OpenAI
+from dotenv import dotenv_values
+from openai import OpenAI, OpenAIError
 
 
-from backend.config import ConfigurationError, LLMExecutionSettings, settings
-
-
+ROOT = Path(__file__).resolve().parents[2]
 INTRODUCTIONS = (
     "以下研判基于实测、模型推理与可核对的法规条款。",
     "本次研判汇总近期观测、预测曲线和适用条款。",
 )
+
+
+def settings():
+    file_settings = {k: v for k, v in dotenv_values(ROOT / ".env", encoding="utf-8-sig").items() if v is not None}
+    merged = {**file_settings, **os.environ}
+    return merged
 
 
 class TextGenerator:
@@ -24,7 +31,6 @@ class TextGenerator:
         self.model = config.get("OPENAI_MODEL", "qwen2.5:7b")
         self.client = None
         if not self.offline_mock:
-            execution = LLMExecutionSettings.resolve(config)
             base = (base or "http://localhost:11434/v1").rstrip("/")
             if not config.get("OPENAI_BASE_URL") and not base.endswith("/v1"):
                 base += "/v1"
@@ -32,13 +38,13 @@ class TextGenerator:
             import httpx
             is_local = urlparse(base).hostname in {"localhost", "127.0.0.1", "::1"}
             if not is_local and urlparse(base).scheme != "https":
-                raise ConfigurationError("Remote model endpoints must use HTTPS.")
+                raise ValueError("Remote model endpoints must use HTTPS.")
             self.client = OpenAI(
                 base_url=base,
                 api_key=api_key,
-                timeout=execution.timeout_seconds,
-                max_retries=execution.max_retries,
-                http_client=httpx.Client(trust_env=(not is_local), timeout=execution.timeout_seconds),
+                timeout=45.0,
+                max_retries=2,
+                http_client=httpx.Client(trust_env=(not is_local), timeout=45.0),
             )
 
     def complete(self, system, query, *, max_tokens):
@@ -54,21 +60,6 @@ class TextGenerator:
             "text": message.content or "",
             "tokens": response.usage.total_tokens if response.usage else 0,
         }
-
-    def tool_turn(self, messages, tools):
-        """Native OpenAI-compatible tool calls, including assistant and tool history."""
-        response = self.client.chat.completions.create(
-            model=self.model, messages=messages, tools=tools, tool_choice="auto",
-            temperature=0, max_tokens=400,
-        )
-        choice = response.choices[0]
-        message = choice.message
-        calls = [{"id": call.id, "type": call.type,
-                  "function": {"name": call.function.name, "arguments": call.function.arguments}}
-                 for call in (message.tool_calls or [])]
-        return {"content": message.content, "tool_calls": calls,
-                "finish_reason": choice.finish_reason, "refusal": getattr(message, "refusal", None),
-                "tokens": response.usage.total_tokens if response.usage else 0}
 
     def direct(self, query):
         if self.offline_mock:
@@ -86,5 +77,14 @@ class TextGenerator:
         return {"text": result["text"], "tokens": result["tokens"], "mode": "online"}
 
     def introduction(self, context):
-        # Preserve offline output; spend online budget on evidence instead.
-        return INTRODUCTIONS[0 if self.offline_mock or context == "none" else 1], 0, "offline-mock" if self.offline_mock else "template"
+        if self.offline_mock:
+            return INTRODUCTIONS[0], 0, "offline-mock"
+        try:
+            result = self.complete(
+                "根据输入选择引言，仅输出 0 或 1。常规观测输出 0，异常观测输出 1。",
+                context, max_tokens=8,
+            )
+        except OpenAIError as error:
+            return INTRODUCTIONS[0], 0, f"fallback ({type(error).__name__})"
+        index = 1 if result["text"].strip() == "1" else 0
+        return INTRODUCTIONS[index], result["tokens"], "online"

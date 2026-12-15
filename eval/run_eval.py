@@ -153,8 +153,8 @@ def run_cases(agent, direct, cases):
         trace_tools = [step for node in result["trace"] for step in node["tools"]]
         legal = sum(step["name"] in schemas and schemas[step["name"]].is_valid(step["arguments"])
                     for step in trace_tools)
-        offered = {str(entry["clause"]).strip("[]") for step in trace_tools
-                   if step["name"] == "search_emergency_plan" for entry in step["result"]["matches"]}
+        policy_output = next(step["result"] for step in trace_tools if step["name"] == "search_emergency_plan")
+        offered = {str(entry["clause"]).strip("[]") for entry in policy_output["matches"]}
         cited = set(CLAUSE.findall(result["briefing"]))
         grounded = {clause for clause in cited & corpus if clause.strip("[]") in offered}
         group, route, reflection = CATEGORIES[case.category]
@@ -167,10 +167,9 @@ def run_cases(agent, direct, cases):
             "policy_hit": "[河南预案-§3.2.1]" in grounded,
             "direct_numeric": numeric, "direct_citations": citations,
             "direct_valid": citations & corpus, "direct_tokens": answer["tokens"],
-            "agent_evidence": result.get("agent_evidence"),
             "agent_tokens": result["tokens"], "direct_ms": direct_ms, "model_ms": model_ms, "agent_ms": agent_ms,
             "calibration": next((step["result"] for step in trace_tools
-                                 if step["name"] in ("calibrate_online_drift", "calibrate_lead_specific")), None),
+                                 if step["name"] == "calibrate_online_drift"), None),
         })
         print(f"{index:02d}/{len(cases)} {group} {case.city} {case.timestamp} "
               f"{result['route']} {result['reflection']['classification']}", flush=True)
@@ -197,8 +196,7 @@ def write_report(path, agent, rows, guards, offline):
     metadata = agent.tools.metadata
     direct_mode = "离线文本替身" if offline else "OpenAI 兼容接口"
     lines = [
-        "# AirOps-Agent 2024 河南留出集评测", "",
-        f"事件调整策略：{agent.event_correction}；漂移校准策略：{agent.calibration_mode}。", "", "标准口径为 2024 年适用的 GB 3095-2012 / HJ 633-2012。", "",
+        "# AirOps-Agent 2024 河南留出集评测", "", "标准口径为 2024 年适用的 GB 3095-2012 / HJ 633-2012。", "",
         f"20 条预测用例，每类 4 条。模型验证起点为 {metadata['validation_start']}，"
         f"测试起点为 {metadata['testing_start']}。所有 MAE 以原始 PM2.5 实测为标签，单位 µg/m³。"
         "缺失、故障和漂移仅注入截至预测起点的观测。两个模型组收到相同输入。"
@@ -243,14 +241,6 @@ def write_report(path, agent, rows, guards, offline):
         f"| 直答 / 完整版平均 Token | {mean(token_total(r['direct_tokens']) for r in rows):.1f} / "
         f"{mean(token_total(r['agent_tokens']) for r in rows):.1f} |",
     ])
-    evidence_rows = [r["agent_evidence"] for r in rows if r["agent_evidence"] is not None]
-    if evidence_rows:
-        records = [call for ev in evidence_rows for call in ev["calls"]]
-        lines.extend(["", "## 在线 Function Calling", "",
-                      f"- 有在线证据节点的任务：{len(evidence_rows)}/{len(rows)}。",
-                      f"- 实际执行工具：{sum(c['status'] == 'executed' for c in records)}；复用：{sum(c['status'] == 'reused' for c in records)}；拒绝记录：{sum(c['status'] == 'rejected' for c in records)}。",
-                      f"- 提供方异常降级：{sum(ev['status'] == 'provider_error' for ev in evidence_rows)}。",
-                      "此处记录实际调用行为；相关性和任务完成质量需要独立标注。"])
     if offline:
         lines.extend(["", "离线替身的 Token 为实际外部消耗（零），直答结果只描述替身行为。"
                       "配置推理地址后可用 `--online` 实测在线模型。"])
@@ -262,9 +252,7 @@ def write_report(path, agent, rows, guards, offline):
         for row in rows:
             if row["calibration"]:
                 c, replay = row["calibration"], row["case"]
-                before = "—" if c["before_mae"] is None else f"{c['before_mae']:.2f}"
-                after = "—" if c["after_mae"] is None else f"{c['after_mae']:.2f}"
-                lines.append(f"| {replay.city} {replay.timestamp} | {before} | {after} |")
+                lines.append(f"| {replay.city} {replay.timestamp} | {c['before_mae']:.2f} | {c['after_mae']:.2f} |")
     lines.extend(["", "## 逐条结果", "",
                   "| 场景 | 城市 | 预测起点（北京时间） | 时长 | 常规模型 MAE | 完整版 MAE | 路由 | 反思 |",
                   "|---|---|---|---:|---:|---:|---|---|"])
@@ -282,8 +270,7 @@ def write_report(path, agent, rows, guards, offline):
                      f"实际 `{r['route']}/{r['reflection']}`。{evidence['reason']}"
                      f"1 小时与 24 小时提前量的残差中位数分别为 "
                      f"{evidence['one_hour_median_residual']:.2f} 和 {evidence['median_residual']:.2f} µg/m³。")
-    drift_rows = [r for r in groups["drift"] if r["calibration"] and r["calibration"]["before_mae"] is not None
-                  and r["calibration"]["after_mae"] < r["calibration"]["before_mae"]]
+    drift_rows = [r for r in groups["drift"] if r["calibration"]]
     if drift_rows:
         worst = max(drift_rows, key=lambda r: mean(r["agent"][0]) - mean(r["baseline"][0]))
         gap = mean(worst["agent"][0]) - mean(worst["baseline"][0])
@@ -304,12 +291,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-mock", action="store_true", dest="offline", default=True)
     mode.add_argument("--online", action="store_false", dest="offline")
-    parser.add_argument("--event-correction", choices=["candidate_only", "legacy"], default="candidate_only")
-    parser.add_argument("--output", type=Path, default=ROOT / "reports/EVAL_REFLECTION_REPORT.md")
+    parser.add_argument("--output", type=Path, default=ROOT / "reports/EVAL_REPORT.md")
     args = parser.parse_args()
     # Use a separate SQLite history for each evaluation.
     with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
-        agent = AirOpsAgent(offline_mock=args.offline, trace_db=Path(temporary) / "eval.sqlite", calibration_mode="guarded", event_correction=args.event_correction)
+        agent = AirOpsAgent(offline_mock=args.offline, trace_db=Path(temporary) / "eval.sqlite")
         direct = TextGenerator(offline_mock=args.offline)
         test_start = agent.tools.metadata["testing_start"]
         cases = make_cases(load_events(), test_start, agent.tools.frame["timestamp"].max())

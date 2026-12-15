@@ -1,19 +1,16 @@
 import json
-from dataclasses import asdict
+import pickle
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 from jsonschema import Draft202012Validator
 
 from backend.models.features import ARTIFACTS, DATA_PATH, ROOT, FeatureStore
-from backend.models.registry import ModelRegistry, interval_checked, predict_checked
-from backend.models.replay import ModelMetadataError
-from backend.models.calibration import HISTORY_HOURS, calibrate_by_lead, observation_shift_evidence
+from backend.models.training import LEAD_CEILINGS, MODEL_FILES, clipped_prediction
 
 from .policy import PolicyIndex
 from .schemas import FUNCTION_SCHEMAS
-from .routes import MISSING_RATE_THRESHOLD, Route
 
 
 VALIDATORS = {entry["function"]["name"]: Draft202012Validator(entry["function"]["parameters"])
@@ -47,30 +44,22 @@ def calibrate_online_drift(residuals, forecast):
 
 
 class AirQualityTools:
-    def __init__(self, data_path=DATA_PATH, artifacts_dir=ARTIFACTS, policy_dir=ROOT / "data/policies", *,
-                 model_adapters=None):
+    def __init__(self, data_path=DATA_PATH, artifacts_dir=ARTIFACTS, policy_dir=ROOT / "data/policies"):
         self.store = FeatureStore(data_path)
         self.frame = self.store.frame
         self.artifacts_dir = Path(artifacts_dir)
         metadata = self.artifacts_dir / "training_summary.json"
-        try:
-            self.metadata = json.loads(metadata.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            raise ModelMetadataError("模型时间元信息缺失或无效，请重新训练模型。") from error
-        self.models = ModelRegistry(self.artifacts_dir, self.metadata, adapters=model_adapters)
-        self.replay_available_from = self.models.available_from
+        self.metadata = json.loads(metadata.read_text(encoding="utf-8")) if metadata.is_file() else {}
         self.policy = PolicyIndex(policy_dir)
 
     def execute(self, name, arguments):
         VALIDATORS[name].validate(arguments)
         return getattr(self, name)(**arguments)
 
-    def check_ready(self):
-        """Load both forecast models and verify their metadata before reporting readiness."""
-        self.models.describe()
-
-    def describe_models(self):
-        return self.models.describe()
+    @lru_cache(maxsize=2)
+    def _model(self, key):
+        with (self.artifacts_dir / MODEL_FILES[key]).open("rb") as stream:
+            return pickle.load(stream)
 
     def _observation_context(self, city, as_of, observations):
         issue = self.store.time_index(as_of)
@@ -121,7 +110,7 @@ class AirQualityTools:
         if frozen:
             reasons.append("目标站读数连续至少 6 小时完全相同，期间邻城有变化")
         flagged.update(frozen)
-        if missing > MISSING_RATE_THRESHOLD:
+        if missing > 0.30:
             reasons.append("目标站或最近五城的 24 小时缺失率超过 30%")
         if not reasons:
             reasons.append("未检出明显传感器异常，近期观测缺失率未超过 30%")
@@ -129,15 +118,12 @@ class AirQualityTools:
             "missing_rate": round(missing, 6), "target_missing_rate": round(target_missing, 6),
             "neighbor_missing_rate": round(nearby_missing, 6),
             "faulty_timestamps": [self.store.times[start + at].isoformat() for at in sorted(flagged)],
-            "sensor_fault": bool(flagged), "route": (Route.SENSOR_CLEANED if flagged else
-                      Route.ROBUST if missing > MISSING_RATE_THRESHOLD else Route.STANDARD).value,
+            "sensor_fault": bool(flagged), "route": "sensor_clean" if flagged else "robust" if missing > 0.30 else "standard",
             "window_hours": len(series), "neighbor_cities": [self.store.cities[peer] for peer in peers],
             "reasons": reasons,
         }
 
     def _predict(self, model, city, as_of, horizon=48, observations=None, faulty_timestamps=None):
-        if self.store.times[self.store.time_index(as_of)] < self.replay_available_from:
-            raise ValueError(f"起报时刻须晚于或等于模型可回放边界 {self.replay_available_from}。")
         issue, index, pm25 = self._observation_context(city, as_of, observations)
         if faulty_timestamps:
             if pm25 is self.store.pm25:
@@ -147,36 +133,31 @@ class AirQualityTools:
                 if position <= issue:
                     pm25[position, index] = np.nan
 
-        trained = self.models.get(model)
-        if horizon not in (24, 48) or horizon > trained.info.max_lead_hours:
-            raise ValueError("预测时长超出模型支持范围。")
+        trained = self._model(model)
         leads = np.arange(1, horizon + 1)
         features = self.store.features(np.full(horizon, issue), np.full(horizon, index), leads, pm25)
-        predictions = predict_checked(trained, features)
+        predictions = clipped_prediction(trained["forecaster"], features)
         forecast = []
         for lead, prediction in zip(leads, predictions, strict=True):
-            lower, upper = interval_checked(trained, lead)
+            ceiling = next(value for value in LEAD_CEILINGS if value >= lead)
+            lower, upper = trained["intervals"][ceiling]
             forecast.append({"timestamp": (self.store.times[issue] + np.timedelta64(int(lead), "h")).isoformat(),
                              "pm25": rounded(prediction), "lower": rounded(max(0, prediction + lower)),
                              "upper": rounded(prediction + upper)})
 
-        residuals = self._historical_residuals(trained, issue, index, pm25, lead=1, one_step=True)
-        long_residuals = self._historical_residuals(trained, issue, index, pm25, lead=24)
+        residuals = self._historical_residuals(trained["one_step"], issue, index, pm25, lead=1)
+        long_residuals = self._historical_residuals(trained["forecaster"], issue, index, pm25, lead=24)
         return {"forecast": forecast, "residuals": residuals, "long_residuals": long_residuals,
-                "model": model, "model_info": asdict(trained.info), "interval_level": trained.info.interval_level}
+                "model": model, "interval_level": 0.90}
 
-    def _historical_residuals(self, estimator, issue, city_id, pm25, lead, *, window_hours=48, strict=False,
-                              one_step=False):
-        first = max(lead, issue - window_hours + 1)
-        if strict:
-            first = max(first, self.store.time_index(self.replay_available_from) + lead)
-        observed_at = np.arange(first, issue + 1)
+    def _historical_residuals(self, estimator, issue, city_id, pm25, lead):
+        observed_at = np.arange(max(lead, issue - 47), issue + 1)
         observed_at = observed_at[np.isfinite(pm25[observed_at, city_id])]
         if not observed_at.size:
             return []
         count = len(observed_at)
         features = self.store.features(observed_at - lead, np.full(count, city_id), np.full(count, lead), pm25)
-        historical = predict_checked(estimator, features, one_step=one_step)
+        historical = clipped_prediction(estimator, features)
         return [{"timestamp": self.store.times[at].isoformat(), "observed": rounded(pm25[at, city_id]),
                  "predicted": rounded(predicted), "residual": rounded(pm25[at, city_id] - predicted)}
                 for at, predicted in zip(observed_at, historical, strict=True)]
@@ -189,26 +170,6 @@ class AirQualityTools:
 
     def calibrate_online_drift(self, residuals, forecast):
         return calibrate_online_drift(residuals, forecast)
-
-    def calibrate_lead_specific(self, city, as_of, forecast, model, observations=None):
-        issue, index, pm25 = self._observation_context(city, as_of, observations)
-        if self.store.times[issue] < self.replay_available_from:
-            raise ValueError("起报时刻早于模型可回放边界。")
-        if len(forecast) not in (24, 48) or any(
-            self.store.times[issue] + np.timedelta64(lead, "h") != pd.Timestamp(point["timestamp"])
-            for lead, point in enumerate(forecast, 1)
-        ):
-            raise ValueError("校准预测时轴须与起报时间及提前量一致。")
-        start = max(0, issue - 71)
-        peers = self.store.nearest[index, :5]
-        evidence = observation_shift_evidence(pm25[start:issue + 1, index], pm25[start:issue + 1, peers])
-        residuals = {}
-        if evidence["status"] == "regional_or_model_candidate":
-            estimator = self.models.get(model)
-            for lead in range(1, len(forecast) + 1):
-                residuals[lead] = self._historical_residuals(
-                    estimator, issue, index, pm25, lead, window_hours=HISTORY_HOURS, strict=True)
-        return calibrate_by_lead(residuals, forecast, self.store.times[issue], evidence)
 
     def trace_upstream_transport(self, city, as_of, observations=None):
         issue, index, pm25 = self._observation_context(city, as_of, observations)

@@ -17,7 +17,7 @@ try {
             uv venv --python $Python .venv
             if ($LASTEXITCODE) { throw '创建项目虚拟环境失败' }
         }
-        uv pip install --python $venvPython -r requirements-dev.txt
+        uv pip install --python $venvPython -r requirements.txt
         if ($LASTEXITCODE) { throw '安装项目依赖失败' }
         & $venvPython scripts/prepare_data.py
         if ($LASTEXITCODE) { throw '数据预处理失败' }
