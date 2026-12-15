@@ -38,6 +38,8 @@ flowchart LR
 
 ---
 
+工作流由独立的意图、路由、诊断、简报和轨迹服务组成，LangGraph 负责装配。详见 [系统架构](docs/ARCHITECTURE.md)。
+
 ## 实测基准
 
 以下数值为旧版校准策略的历史实测记录。当前新增 guarded 逐提前量校准与邻城观测偏移门控，真实数据效果待复验。执行 `python eval/run_rolling_backtest.py --offline-mock` 可生成新旧策略和同路由基础预测的配对评测报告（默认独立输出）。

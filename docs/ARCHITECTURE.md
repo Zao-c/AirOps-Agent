@@ -17,6 +17,24 @@ flowchart TD
     I --> J[模板简报与 SQLite 轨迹]
 ```
 
+## 工作流服务边界
+
+`backend/agent/graph.py` 是 Agent 门面与 LangGraph 装配层，保留四节点顺序与轨迹契约。各节点通过显式依赖接口运行，允许用轻量替身测试，避免领域服务直接依赖模型加载、LLM 客户端或数据库。
+
+| 模块 | 职责 |
+|---|---|
+| `agent/state.py` | 工作流状态、节点结果和依赖 Protocol |
+| `agent/intent.py` | 意图、时间、范围与故障注入护栏 |
+| `agent/routing.py` | 体检路由与预测工具调用 |
+| `agent/diagnosis.py` | 残差、事件候选及校准决策 |
+| `agent/briefing.py` | 预测摘要、预案检索与证据简报 |
+| `agent/series.py` | 图表序列转换 |
+| `agent/instrumentation.py` | 节点与工具轨迹采集 |
+
+本轮保持预测算法、工具调用次序、公开 API、事件目录语义和成功轨迹结构；失败轨迹及动态 Agent 规划属于后续迭代。可通过 `python -m pytest -q tests/test_agent_services.py` 独立验证服务逻辑。
+
+## 工程组件
+
 - API 契约：backend/api_contracts.py，Pydantic 区分成功、澄清及范围拒绝响应，并兼容已有轨迹字段。
 - 运行配置：backend/config.py，环境变量优先、集中解析轨迹保留和在线请求预算。
 - 轨迹持久化：backend/trace_repository.py，独立 SQLite 仓库及可注入接口；API 统一错误编码。

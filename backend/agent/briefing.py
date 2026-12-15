@@ -1,0 +1,71 @@
+"""Build the policy query and evidence-grounded report."""
+import pandas as pd
+
+from backend.standards import HISTORICAL_PM25_DAILY_LIMIT as THRESHOLD
+from .state import IntroductionGenerator, NodeResult, State, ToolInvoker
+
+
+def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionGenerator) -> NodeResult:
+    response = state["response"]
+    values = (response["corrected"] or response["prediction"])["values"]
+    quarantined = set(response["health"]["faulty_timestamps"])
+    history = [
+        None if timestamp in quarantined else value
+        for timestamp, value in zip(response["history"]["timestamps"][-23:], response["history"]["values"][-23:])
+    ]
+    daily = pd.Series([*history, *values], dtype=float).rolling(window=24, min_periods=24).mean().tail(len(values))
+    valid_daily = daily.dropna()
+    daily_peak = float(valid_daily.max()) if len(valid_daily) else None
+    consecutive = maximum = 0
+    for value in daily:
+        consecutive = consecutive + 1 if value > THRESHOLD else 0
+        maximum = max(maximum, consecutive)
+    daily_pm25 = [
+        round(sum(values[start:start + 24]) / 24, 2)
+        for start in range(0, len(values), 24)
+    ]
+    args = {
+        "query": f"{state['request']['query']} PM2.5 二级 24小时平均 AQI 预警 工业源 移动源 扬尘",
+        **({"peak": round(daily_peak, 2)} if daily_peak is not None else {}),
+        "duration_hours": maximum,
+        "daily_pm25": daily_pm25,
+    }
+    policies = invoke("search_emergency_plan", **args)
+    classification = response["reflection"]["classification"]
+    intro, tokens, mode = introduction(classification)
+    lines = [
+        f"## {response['city']}未来 {response['hours']} 小时 PM2.5 研判",
+        intro, "",
+        f"- 回放起报时刻为 {response['timestamp'].replace('T', ' ')}（北京时间）。",
+        f"- 模型预测小时峰值为 **{max(values):.1f} µg/m³**。"
+        + (f"预测窗口内滚动 24 小时均值峰值为 **{daily_peak:.1f} µg/m³**。"
+           if daily_peak is not None else "可用观测不足以计算滚动 24 小时均值。"),
+        f"- 近窗观测缺失率为 **{response['health']['missing_rate']:.1%}**。"
+        f"{response['reflection']['reason']}",
+    ]
+    if not response["reflection"]["recent_residual_count"]:
+        lines.append("- 起报前六小时缺少可用于计算残差的有效本站观测，无法依据近期残差归因。")
+    if response["reflection"].get("calibration"):
+        calibration = response["reflection"]["calibration"]
+        before = calibration.get("before_mae")
+        after = calibration.get("after_mae")
+        if before is not None and after is not None:
+            action = "已采用校准曲线。" if response["reflection"]["calibration_applied"] else "沿用基线预测。"
+            label = "分提前量历史验证" if calibration.get("method") == "lead_specific_v1" else "近期提前 1 小时逐点回测"
+            lines.append(f"- {label} MAE 从 {before:.2f} 变为 {after:.2f} µg/m³。{action}")
+        evidence = calibration.get("evidence", {})
+        if evidence.get("status") == "observation_shift_suspected":
+            lines.append("- 目标城市与邻城浓度差异常变化，提示可能存在观测偏移；保留基础预测并建议核查设备与局地污染。")
+        elif calibration.get("method") == "lead_specific_v1" and not calibration["applied"]:
+            lines.append("- 本次保留基础预测，待积累更多可验证的校准证据。")
+    lines.extend(["", "### 预案与法规依据", policies["basis"]])
+    if not policies["covered"]:
+        lines.append("预案库未覆盖本次检索。")
+    elif policies["warning_level"] is None:
+        lines.append("当前仅提供 PM2.5 筛查，正式预警需全污染物 AQI。")
+    for item in policies["matches"]:
+        lines.append(f"- {item['title']}。{item['excerpt']} {item['clause']}")
+    return {"response": {**response, "policies": policies, "briefing": "\n".join(lines)}}, {
+        "warning_level": policies["warning_level"], "covered": policies["covered"],
+        "llm_mode": mode, "tokens": tokens,
+    }
