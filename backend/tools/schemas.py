@@ -33,11 +33,15 @@ FUNCTION_SCHEMAS = [
         "residuals": {"type": "array", "items": RESIDUAL_POINT},
         "forecast": {"type": "array", "items": FORECAST_POINT},
     }, ["residuals", "forecast"]),
+    function("calibrate_lead_specific", "按各提前量独立验证历史残差，并结合邻城观测证据选择保守校准。", {
+        **CONTEXT, "forecast": {"type": "array", "items": FORECAST_POINT, "minItems": 24, "maxItems": 48},
+        "model": {"type": "string", "enum": ["standard", "robust"]},
+    }, ["city", "as_of", "forecast", "model"]),
     function("trace_upstream_transport", "按风向、距离和同步浓度梯度检索可能的上游输送。", CONTEXT, ["city", "as_of"]),
     function("search_emergency_plan", "按 2024 历史标准（GB 3095-2012 / HJ 633-2012）混合检索河南应急预案。", {
         "query": {"type": "string"},
-        "peak": {**NONNEGATIVE, "description": "预测窗口小时 PM2.5 峰值，仅用于历史标准下的条款检索。"},
-        "duration_hours": {"type": "integer", "minimum": 0, "description": "预测窗口内 PM2.5 小时超限持续时长，仅作检索提示。"},
+        "peak": {**NONNEGATIVE, "description": "预测窗口内滚动24小时 PM2.5 均值峰值，仅用于历史标准下的条款检索。"},
+        "duration_hours": {"type": "integer", "minimum": 0, "description": "滚动24小时均值连续超过历史日均参考限值的最长小时数，仅作检索提示。"},
         "daily_aqi": {"type": "array", "items": NONNEGATIVE,
                       "description": "按时间顺序排列的连续 24 小时全污染物 AQI 值；由调用方按适用版 HJ 633 计算，用于预警分级筛查。"},
         "daily_pm25": {"type": "array", "items": NONNEGATIVE,

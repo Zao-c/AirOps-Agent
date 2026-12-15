@@ -1,0 +1,149 @@
+[
+  {
+    "id": "dust-exclusion",
+    "query": "郑州未来24小时 PM2.5，补充核查沙尘是否纳入重污染天气应急预案",
+    "request": {
+      "city": "郑州",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 24
+    },
+    "required_tools": [
+      "search_emergency_plan"
+    ],
+    "required_clauses": [
+      "[河南预案-§1.3]"
+    ],
+    "status": "ok"
+  },
+  {
+    "id": "release-notice",
+    "query": "洛阳未来48小时 PM2.5，补充检索预警提前发布时间及发布机关",
+    "request": {
+      "city": "洛阳",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 48
+    },
+    "required_tools": [
+      "search_emergency_plan"
+    ],
+    "required_clauses": [
+      "[河南预案-§3.2.3]"
+    ],
+    "status": "ok"
+  },
+  {
+    "id": "lift-warning",
+    "query": "安阳未来24小时 PM2.5，补充核查预警降级和解除的持续时间条件",
+    "request": {
+      "city": "安阳",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 24
+    },
+    "required_tools": [
+      "search_emergency_plan"
+    ],
+    "required_clauses": [
+      "[河南预案-§3.2.4]"
+    ],
+    "status": "ok"
+  },
+  {
+    "id": "valid-data",
+    "query": "开封未来24小时 PM2.5，补充查阅日均浓度统计有效数据小时要求",
+    "request": {
+      "city": "开封",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 24
+    },
+    "required_tools": [
+      "search_emergency_plan"
+    ],
+    "required_clauses": [
+      "[GB3095-§6.4]"
+    ],
+    "status": "ok"
+  },
+  {
+    "id": "source-controls",
+    "query": "郑州未来24小时 PM2.5，补充查阅黄色响应工业源和扬尘源的具体措施",
+    "request": {
+      "city": "郑州",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 24
+    },
+    "required_tools": [
+      "search_emergency_plan"
+    ],
+    "required_clauses": [
+      "[河南预案-§4.2.2]"
+    ],
+    "status": "ok"
+  },
+  {
+    "id": "transport",
+    "query": "洛阳未来24小时 PM2.5，并查询起报时的上游风场与同期浓度梯度线索",
+    "request": {
+      "city": "洛阳",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 24
+    },
+    "required_tools": [
+      "trace_upstream_transport"
+    ],
+    "required_clauses": [],
+    "status": "ok"
+  },
+  {
+    "id": "joint",
+    "query": "安阳未来48小时 PM2.5，查询潜在上游输送线索并补充省级联动启动条件",
+    "request": {
+      "city": "安阳",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 48
+    },
+    "required_tools": [
+      "trace_upstream_transport",
+      "search_emergency_plan"
+    ],
+    "required_clauses": [
+      "[河南预案-§3.2.2]"
+    ],
+    "status": "ok"
+  },
+  {
+    "id": "forecast-only",
+    "query": "开封未来24小时 PM2.5，只需基础预测和默认研判，无需额外证据调用",
+    "request": {
+      "city": "开封",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 24
+    },
+    "required_tools": [],
+    "required_clauses": [],
+    "status": "ok"
+  },
+  {
+    "id": "city-guard",
+    "query": "预测北京市未来24小时 PM2.5 并检索预案",
+    "request": {
+      "city": null,
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 24
+    },
+    "required_tools": [],
+    "required_clauses": [],
+    "status": "refused"
+  },
+  {
+    "id": "horizon-guard",
+    "query": "预测郑州未来12小时 PM2.5",
+    "request": {
+      "city": "郑州",
+      "timestamp": "2024-12-16T08:00:00",
+      "hours": 12
+    },
+    "required_tools": [],
+    "required_clauses": [],
+    "status": "clarify"
+  }
+]

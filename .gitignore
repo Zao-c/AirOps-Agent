@@ -39,3 +39,11 @@ API_KEY/
 htmlcov/
 .DS_Store
 .idea/
+
+# Local Agent evaluation results (include per-task traces)
+artifacts/agent_eval/
+
+artifacts/rag_eval/
+
+# Local native LightGBM model artifacts
+*.lgb.txt
