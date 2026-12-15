@@ -40,11 +40,3 @@ def build_demo(directory):
     train(path, model_dir, jobs=1, validation_start="2024-12-08T00:00:00",
           testing_start="2024-12-12T00:00:00")
     return AirQualityTools(data_path=path, artifacts_dir=model_dir)
-
-
-def demo_presets():
-    from backend.agent.scenarios import presets
-
-    # Exclude the historical-event preset entirely from synthetic mode.
-    placeholder = {"peak_time": "2024-12-16T08:00:00", "cities": ["郑州"]}
-    return [entry for entry in presets([placeholder]) if entry["id"] != "external-event"]

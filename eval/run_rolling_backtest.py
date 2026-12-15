@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.agent.graph import THRESHOLD, AirOpsAgent, chart_series
+from backend.agent.graph import AirOpsAgent
+from backend.agent.series import chart_series
+from backend.standards import HISTORICAL_PM25_DAILY_LIMIT as THRESHOLD, HISTORICAL_PM25_MIN_DAILY_HOURS
 from backend.agent.scenarios import inject_fault
 from backend.models.features import DATA_PATH
 from backend.models.training import train
@@ -38,7 +40,6 @@ SCENARIOS = {
 }
 RATES = (0, 10, 30, 50)
 HORIZON = 24
-MIN_DAILY_LABELS = 20
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,7 @@ def score(forecast, expected, actual):
     if not pd.DatetimeIndex(forecast["timestamps"]).equals(expected) or not np.isfinite(values).all():
         raise ValueError(f"预测时轴或数值不完整：{expected[0]}")
     valid = np.isfinite(actual)
-    paired = valid.sum() >= MIN_DAILY_LABELS
+    paired = valid.sum() >= HISTORICAL_PM25_MIN_DAILY_HOURS
     return ForecastScore(
         values[valid] - actual[valid],
         float(actual[valid].mean()) if paired else float("nan"),
@@ -226,7 +227,7 @@ def write_report(path, mixed, decay, cities):
         "目标站无可用观测时，单站故障和漂移无可注入值。"
         "两组输入及真实标签逐窗配对。", "",
         "## 混合工况 · 常规 LightGBM 与动态路由加反思", "",
-        f"MAE 与 RMSE 汇总所有可配对的小时。24h 可评窗口需至少 {MIN_DAILY_LABELS} 个真实标签小时，"
+        f"MAE 与 RMSE 汇总所有可配对的小时。24h 可评窗口需至少 {HISTORICAL_PM25_MIN_DAILY_HOURS} 个真实标签小时，"
         f"在同一批小时上算预测与实测均值。误报率是实测均值 ≤{THRESHOLD} 的窗口中预测均值 >{THRESHOLD} 的比例。"
         "该阈值用于 PM2.5 超标筛查。", "",
         *header,

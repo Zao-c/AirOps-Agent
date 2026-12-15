@@ -49,9 +49,24 @@ def test_demo_health_and_scenarios(demo_client):
     assert "全污染物 AQI" in properties["daily_aqi"]["description"]
     assert "仅用于 IAQI 筛查" in properties["daily_pm25"]["description"]
     scenarios = demo_client.get("/api/scenarios").json()
-    assert {item["id"] for item in scenarios} == {
+    assert [item["id"] for item in scenarios] == [
         "standard", "high-missing", "sensor-fault", "out-of-scope"
-    }
+    ]
+    assert demo_client.post("/api/scenarios/external-event").status_code == 404
+
+
+def test_presets_use_actual_catalogue_only():
+    from backend.agent.scenarios import presets
+
+    events = [{"peak_time": "2024-10-12T08:00:00", "cities": ["洛阳"]},
+              {"peak_time": "2024-12-18T08:00:00", "cities": ["安阳", "郑州"], "peak_city": "郑州"}]
+    entries = presets(events)
+    assert [item["id"] for item in entries] == [
+        "standard", "high-missing", "external-event", "sensor-fault", "out-of-scope"
+    ]
+    assert entries[2]["city"] == "郑州"
+    assert entries[2]["timestamp"] == events[1]["peak_time"]
+    assert [item for item in entries if item["id"] != "external-event"] == presets([])
 
 
 @pytest.mark.parametrize("scenario,route,hours", [
