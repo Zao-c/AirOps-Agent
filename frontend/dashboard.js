@@ -53,9 +53,15 @@ function appendReadings(node, text) {
 
 async function request(path, options) {
   const response = await fetch(path, options);
-  const payload = await response.json();
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    throw new Error(`服务返回异常响应（HTTP ${response.status}），请重试。`);
+  }
   if (!response.ok) {
-    throw new Error(typeof payload.detail === "string" ? payload.detail : "请求参数有误。");
+    throw new Error(typeof payload?.detail === "string" ? payload.detail :
+      response.status === 422 ? "请检查研判参数后重试。" : `请求失败（HTTP ${response.status}），请重试。`);
   }
   return payload;
 }

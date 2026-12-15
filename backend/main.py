@@ -3,15 +3,19 @@ import argparse
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated
+from threading import Lock
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 import uvicorn
 
 from backend.agent.graph import AirOpsAgent
+from backend.api_contracts import AnalysisRequest, AnalysisResult
+from backend.config import ConfigurationError
+from backend.trace_repository import TraceStorageError
 from backend.agent.scenarios import ROOT, presets
 from backend.tools import FUNCTION_SCHEMAS
 from backend.models.replay import ModelMetadataError
@@ -31,21 +35,41 @@ def validate_bind_host(host, *, allow_remote=False, demo=False):
 
 
 
-class AnalysisRequest(BaseModel):
-    query: Annotated[str, Field(max_length=1000)]
-    city: Annotated[str | None, Field(max_length=24)] = None
-    timestamp: Annotated[str | None, Field(max_length=64)] = None
-    hours: int | None = None
-    fault: Annotated[str | None, Field(max_length=32)] = None
-    fault_seed: Annotated[int, Field(ge=0, le=2**32 - 1)] = 2024
+class APIError(HTTPException):
+    def __init__(self, status_code: int, code: str, detail: str):
+        super().__init__(status_code=status_code, detail=detail)
+        self.code = code
 
 
 def create_app(offline_mock=None, *, demo_dir=None):
     app = FastAPI(title="AirOps-Agent")
     app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
+    initialization_lock = Lock()
+
+    @app.exception_handler(APIError)
+    async def api_error(_request: Request, error: APIError):
+        return JSONResponse(status_code=error.status_code,
+                            content={"detail": error.detail, "code": error.code})
+
+    @app.exception_handler(RequestValidationError)
+    async def request_error(_request: Request, error: RequestValidationError):
+        return JSONResponse(status_code=422,
+                            content={"detail": jsonable_encoder(error.errors()),
+                                     "code": "INVALID_REQUEST"})
+
+    @app.exception_handler(ConfigurationError)
+    async def configuration_error(_request: Request, _error: ConfigurationError):
+        return JSONResponse(status_code=503, content={"detail": "服务配置无效，请联系维护者。",
+                                                      "code": "INVALID_CONFIGURATION"})
+
+    @app.exception_handler(TraceStorageError)
+    async def trace_error(_request: Request, error: TraceStorageError):
+        return JSONResponse(status_code=503, content={"detail": str(error),
+                                                      "code": "TRACE_STORAGE_UNAVAILABLE"})
+
     @lru_cache(maxsize=1)
-    def agent():
+    def build_runtime():
         try:
             if demo_dir is not None:
                 from backend.demo import build_demo
@@ -53,9 +77,28 @@ def create_app(offline_mock=None, *, demo_dir=None):
                                    events=[], trace_db=Path(demo_dir) / "trace.sqlite")
             return AirOpsAgent(offline_mock=offline_mock)
         except FileNotFoundError as error:
-            raise HTTPException(status_code=503, detail="请先运行数据预处理和模型训练。") from error
+            raise APIError(503, "ARTIFACTS_UNAVAILABLE", "请先运行数据预处理和模型训练。") from error
         except ModelMetadataError as error:
-            raise HTTPException(status_code=503, detail=str(error)) from error
+            raise APIError(503, "INVALID_MODEL_METADATA", str(error)) from error
+
+    def agent():
+        # lru_cache alone permits duplicate concurrent first calls.
+        with initialization_lock:
+            return build_runtime()
+
+    @app.get("/health/live")
+    def live():
+        return {"status": "ok"}
+
+    @app.get("/health/ready")
+    def ready():
+        try:
+            agent().tools.check_ready()
+        except FileNotFoundError as error:
+            raise APIError(503, "ARTIFACTS_UNAVAILABLE", "请先运行模型训练。") from error
+        except ModelMetadataError as error:
+            raise APIError(503, "INVALID_MODEL_METADATA", str(error)) from error
+        return {"status": "ready"}
 
     @app.get("/", include_in_schema=False)
     def index():
@@ -81,28 +124,28 @@ def create_app(offline_mock=None, *, demo_dir=None):
             return demo_presets()
         return presets(agent().events)
 
-    @app.post("/api/scenarios/{scenario_id}")
+    @app.post("/api/scenarios/{scenario_id}", response_model=AnalysisResult, response_model_exclude_unset=True)
     def run_scenario(scenario_id: str):
         scenario = next((entry for entry in scenarios() if entry["id"] == scenario_id), None)
         if scenario is None:
-            raise HTTPException(status_code=404, detail="未找到该回放场景。")
+            raise APIError(404, "SCENARIO_NOT_FOUND", "未找到该回放场景。")
         return analyze(AnalysisRequest.model_validate(scenario))
 
-    @app.post("/api/analyze")
+    @app.post("/api/analyze", response_model=AnalysisResult, response_model_exclude_unset=True)
     def analyze(request: AnalysisRequest):
         try:
             result = agent().run(**request.model_dump())
             return {**result, "data_mode": "synthetic" if demo_dir is not None else "historical"}
         except FileNotFoundError as error:
-            raise HTTPException(status_code=503, detail="未找到训练好的模型，请先运行模型训练。") from error
+            raise APIError(503, "ARTIFACTS_UNAVAILABLE", "未找到训练好的模型，请先运行模型训练。") from error
         except ModelMetadataError as error:
-            raise HTTPException(status_code=503, detail=str(error)) from error
+            raise APIError(503, "INVALID_MODEL_METADATA", str(error)) from error
 
-    @app.get("/api/traces/{trace_id}")
+    @app.get("/api/traces/{trace_id}", response_model=AnalysisResult, response_model_exclude_unset=True)
     def get_trace(trace_id: str):
         trace = agent().get_trace(trace_id)
         if trace is None:
-            raise HTTPException(status_code=404, detail="未找到该研判轨迹。")
+            raise APIError(404, "TRACE_NOT_FOUND", "未找到该研判轨迹。")
         return {**trace, "data_mode": "synthetic" if demo_dir is not None else "historical"}
 
     return app

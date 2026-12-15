@@ -265,3 +265,66 @@ def test_model_replay_metadata():
                     {**valid, "testing_start": "2024-12-01T00:30:00"}):
         with pytest.raises(ModelMetadataError):
             replay_available_from(invalid)
+
+
+def test_health_probes_and_error_contract(demo_client):
+    assert demo_client.get("/health/live").json() == {"status": "ok"}
+    assert demo_client.get("/health/ready").json() == {"status": "ready"}
+    for path, code in (("/api/traces/unknown", "TRACE_NOT_FOUND"),
+                       ("/api/scenarios/unknown", "SCENARIO_NOT_FOUND")):
+        response = (demo_client.post(path) if "/scenarios/" in path else demo_client.get(path))
+        assert response.status_code == 404
+        assert response.json()["code"] == code
+        assert isinstance(response.json()["detail"], str)
+    invalid = demo_client.post("/api/analyze", json={"query": "x" * 1001})
+    assert invalid.status_code == 422
+    assert invalid.json()["code"] == "INVALID_REQUEST"
+    assert isinstance(invalid.json()["detail"], list)
+
+
+def test_liveness_does_not_initialize_runtime(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("private-path")
+    monkeypatch.setattr("backend.main.AirOpsAgent", missing)
+    with TestClient(create_app(offline_mock=True)) as client:
+        assert client.get("/health/live").json() == {"status": "ok"}
+        ready = client.get("/health/ready")
+        assert ready.status_code == 503
+        assert ready.json()["code"] == "ARTIFACTS_UNAVAILABLE"
+        assert "private-path" not in ready.text
+
+
+def test_configuration_validation(tmp_path):
+    from backend.config import ConfigurationError, LLMExecutionSettings, TraceSettings
+
+    assert TraceSettings.resolve({}, path=tmp_path / "trace.sqlite").max_rows == 1000
+    assert TraceSettings.resolve({"AIROPS_TRACE_MAX_ROWS": "7"}, max_rows=0).max_rows == 0
+    assert LLMExecutionSettings.resolve({"AIROPS_LLM_TIMEOUT_SECONDS": "2.5",
+                                        "AIROPS_LLM_MAX_RETRIES": "0"}).timeout_seconds == 2.5
+    for value in ("NaN", "inf", "0", "-1"):
+        with pytest.raises(ConfigurationError):
+            LLMExecutionSettings.resolve({"AIROPS_LLM_TIMEOUT_SECONDS": value})
+    with pytest.raises(ConfigurationError):
+        LLMExecutionSettings.resolve({"AIROPS_LLM_MAX_RETRIES": "-1"})
+    with pytest.raises(ConfigurationError):
+        TraceSettings.resolve({}, max_rows=1.5)
+
+
+def test_trace_repository_retention_and_errors(tmp_path):
+    from backend.trace_repository import SQLiteTraceRepository, TraceStorageError
+
+    store = SQLiteTraceRepository(tmp_path / "trace.sqlite", 1)
+    store.save({"trace_id": "first", "briefing": "first"})
+    store.save({"trace_id": "second", "briefing": "second"})
+    assert store.get("first") is None
+    assert store.get("second") == {"trace_id": "second", "briefing": "second"}
+    with pytest.raises(TraceStorageError):
+        store.save({"trace_id": "second"})
+    assert store.get("second")["briefing"] == "second"
+
+
+def test_openapi_discriminated_analysis_response(demo_client):
+    schema = demo_client.get("/openapi.json").json()
+    result_schema = schema["paths"]["/api/analyze"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
+    assert result_schema["discriminator"]["propertyName"] == "status"
+    assert set(result_schema["discriminator"]["mapping"]) == {"ok", "clarify", "refused"}

@@ -1,23 +1,16 @@
 """OpenAI-compatible text generation with a deterministic offline substitute."""
-import os
-from pathlib import Path
 from urllib.parse import urlparse
 
-from dotenv import dotenv_values
 from openai import OpenAI, OpenAIError
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from backend.config import ConfigurationError, LLMExecutionSettings, settings
+
+
 INTRODUCTIONS = (
     "以下研判基于实测、模型推理与可核对的法规条款。",
     "本次研判汇总近期观测、预测曲线和适用条款。",
 )
-
-
-def settings():
-    file_settings = {k: v for k, v in dotenv_values(ROOT / ".env", encoding="utf-8-sig").items() if v is not None}
-    merged = {**file_settings, **os.environ}
-    return merged
 
 
 class TextGenerator:
@@ -31,6 +24,7 @@ class TextGenerator:
         self.model = config.get("OPENAI_MODEL", "qwen2.5:7b")
         self.client = None
         if not self.offline_mock:
+            execution = LLMExecutionSettings.resolve(config)
             base = (base or "http://localhost:11434/v1").rstrip("/")
             if not config.get("OPENAI_BASE_URL") and not base.endswith("/v1"):
                 base += "/v1"
@@ -38,13 +32,13 @@ class TextGenerator:
             import httpx
             is_local = urlparse(base).hostname in {"localhost", "127.0.0.1", "::1"}
             if not is_local and urlparse(base).scheme != "https":
-                raise ValueError("Remote model endpoints must use HTTPS.")
+                raise ConfigurationError("Remote model endpoints must use HTTPS.")
             self.client = OpenAI(
                 base_url=base,
                 api_key=api_key,
-                timeout=45.0,
-                max_retries=2,
-                http_client=httpx.Client(trust_env=(not is_local), timeout=45.0),
+                timeout=execution.timeout_seconds,
+                max_retries=execution.max_retries,
+                http_client=httpx.Client(trust_env=(not is_local), timeout=execution.timeout_seconds),
             )
 
     def complete(self, system, query, *, max_tokens):

@@ -92,6 +92,8 @@ python -m backend.main --demo
 
 访问：`http://127.0.0.1:8000/`（应急值班大屏）· `http://127.0.0.1:8000/docs`（OpenAPI 文档）· `http://127.0.0.1:8000/api/tools`（工具定义）。服务默认绑定本机回环地址；远程监听需显式使用 `--allow-remote`，并部署在具备身份认证与限流的受保护网关后。历史模式默认保留最近 1,000 条 SQLite 推理轨迹，可通过 `AIROPS_TRACE_MAX_ROWS` 调整。严格回放的最早起报时刻取训练摘要的 `testing_start`（区间校准截止边界，默认 2024-12-01 00:00 北京时间，合成演示为 2024-12-12 00:00），API 与看板会展示该边界。起报时刻早于边界的请求在意图节点结束；结构化日期、时长与文本冲突时返回澄清。
 
+服务探针：`GET /health/live` 检查进程；`GET /health/ready` 检查模型加载及时间元信息（首次调用会初始化运行时）。已知 HTTP 错误在原 `detail` 之外提供稳定的 `code` 字段。`AIROPS_LLM_TIMEOUT_SECONDS`（默认 45）和 `AIROPS_LLM_MAX_RETRIES`（默认 2）配置在线模型请求预算，详见 `.env.example`。
+
 ### 2. 准备本地观测数据与训练模型
 
 将拥有使用权限的三份 2024 年观测工作簿置于 `data/`（详见 [scripts/prepare_data.py](scripts/prepare_data.py)）后执行：

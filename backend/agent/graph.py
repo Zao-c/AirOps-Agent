@@ -1,20 +1,18 @@
 """Four-node orchestration over measured observations and deterministic tools."""
-from contextlib import closing
 from functools import wraps
-import json
 import math
-from pathlib import Path
 import re
-import sqlite3
 from time import perf_counter
-from typing import TypedDict
+from typing import Any, TypedDict
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 import pandas as pd
 
-from backend.agent.llm import TextGenerator, settings
-from backend.agent.scenarios import FAULTS, ROOT, inject_fault, load_events
+from backend.agent.llm import TextGenerator
+from backend.config import TraceSettings, settings
+from backend.trace_repository import SQLiteTraceRepository, TraceRepository
+from backend.agent.scenarios import FAULTS, inject_fault, load_events
 from backend.tools import AirQualityTools
 from backend.tools.routes import Route
 from backend.models.features import local_hour
@@ -37,14 +35,44 @@ NODE_NAMES = {
 }
 
 
+class Observation(TypedDict):
+    city: str
+    timestamp: str
+    pm25: float | None
+
+
+class ForecastPoint(TypedDict):
+    timestamp: str
+    pm25: float
+    lower: float
+    upper: float
+
+
+class ResidualPoint(TypedDict):
+    timestamp: str
+    observed: float
+    predicted: float
+    residual: float
+
+
+class WorkflowRequest(TypedDict):
+    query: str
+    city: str | None
+    timestamp: str | None
+    hours: int | None
+    fault: str | None
+    fault_seed: int
+    observations: list[Observation] | None
+
+
 class State(TypedDict, total=False):
-    request: dict
-    response: dict
-    trace: list
-    observations: list
-    raw_forecast: list
-    residuals: list
-    long_residuals: list
+    request: WorkflowRequest
+    response: dict[str, Any]
+    trace: list[dict[str, Any]]
+    observations: list[Observation]
+    raw_forecast: list[ForecastPoint]
+    residuals: list[ResidualPoint]
+    long_residuals: list[ResidualPoint]
 
 
 def chart_series(points):
@@ -69,24 +97,16 @@ def residual_window(points, as_of, hours):
 
 
 class AirOpsAgent:
-    def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None, trace_max_rows=None):
+    def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None, trace_max_rows=None,
+                 *, trace_repository: TraceRepository | None = None):
         self.tools = AirQualityTools() if tools is None else tools
         self.text = TextGenerator(offline_mock)
         self.events = load_events() if events is None else events
-        self.trace_db = Path(trace_db or settings().get("AIROPS_TRACE_DB", ROOT / "artifacts/agent_trace.sqlite"))
-        raw_limit = settings().get("AIROPS_TRACE_MAX_ROWS", "1000") if trace_max_rows is None else trace_max_rows
-        try:
-            self.trace_max_rows = int(raw_limit)
-        except (TypeError, ValueError) as error:
-            raise ValueError("AIROPS_TRACE_MAX_ROWS must be a non-negative integer.") from error
-        if self.trace_max_rows < 0:
-            raise ValueError("AIROPS_TRACE_MAX_ROWS must be a non-negative integer.")
-        self.trace_db.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.trace_db)) as conn, conn:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS analysis_trace "
-                "(trace_id TEXT PRIMARY KEY, created_at TEXT DEFAULT CURRENT_TIMESTAMP, response_json TEXT NOT NULL)"
-            )
+        trace_config = TraceSettings.resolve(settings(), path=trace_db, max_rows=trace_max_rows)
+        self.trace_db = trace_config.path
+        self.trace_max_rows = trace_config.max_rows
+        self.trace_repository = (trace_repository if trace_repository is not None else
+                                 SQLiteTraceRepository(trace_config.path, trace_config.max_rows))
         frame = self.tools.frame
         self.date_ranges = frame.groupby("city")["timestamp"].agg(["min", "max"]).to_dict("index")
 
@@ -142,24 +162,11 @@ class AirOpsAgent:
             "tokens": sum(node["tokens"] for node in trace),
             "duration_ms": round((perf_counter() - start) * 1000, 3),
         }
-        payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
-        with closing(sqlite3.connect(self.trace_db)) as conn, conn:
-            conn.execute(
-                "INSERT INTO analysis_trace(trace_id,response_json) VALUES (?,?)",
-                (result["trace_id"], payload),
-            )
-            if self.trace_max_rows:
-                conn.execute(
-                    "DELETE FROM analysis_trace WHERE rowid NOT IN "
-                    "(SELECT rowid FROM analysis_trace ORDER BY created_at DESC, rowid DESC LIMIT ?)",
-                    (self.trace_max_rows,),
-                )
+        self.trace_repository.save(result)
         return result
 
     def get_trace(self, trace_id):
-        with closing(sqlite3.connect(self.trace_db)) as conn:
-            row = conn.execute("SELECT response_json FROM analysis_trace WHERE trace_id=?", (trace_id,)).fetchone()
-        return json.loads(row[0]) if row else None
+        return self.trace_repository.get(trace_id)
 
     def _intent(self, state, _invoke):
         request = state["request"]

@@ -17,6 +17,10 @@ flowchart TD
     I --> J[模板简报与 SQLite 轨迹]
 ```
 
+- API 契约：backend/api_contracts.py，Pydantic 区分成功、澄清及范围拒绝响应，并兼容已有轨迹字段。
+- 运行配置：backend/config.py，环境变量优先、集中解析轨迹保留和在线请求预算。
+- 轨迹持久化：backend/trace_repository.py，独立 SQLite 仓库及可注入接口；API 统一错误编码。
+- 服务健康：`/health/live` 仅检查进程，`/health/ready` 检查模型加载及时间元信息；`/api/health` 保留原看板契约。
 - 数据处理：scripts/prepare_data.py，逐小时城市面板与源数据审计。
 - 特征和训练：backend/models/，按起报可用观测构造特征，按标签时刻划分训练和验证。未来提前量的天气特征采用起报时刻观测持久性输入；预测区间使用验证残差分桶后的 5%/95% 经验分位数。
 - 检索：backend/tools/policy.py，字符 TF-IDF、FAISS 内积、BM25 和条款锚点。

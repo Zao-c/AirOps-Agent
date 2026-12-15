@@ -70,6 +70,11 @@ class AirQualityTools:
             raise ModelMetadataError("模型与训练摘要的时间边界不一致，请重新训练模型。")
         return trained
 
+    def check_ready(self):
+        """Load both forecast models and verify their metadata before reporting readiness."""
+        for key in MODEL_FILES:
+            self._model(key)
+
     def _observation_context(self, city, as_of, observations):
         issue = self.store.time_index(as_of)
         city_id = self.store.city_ids[city]
