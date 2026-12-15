@@ -53,6 +53,9 @@ def score_task(task, baseline, result, corpus):
     executed_names = Counter(c["name"] for c in executed)
     recorded_names = Counter(c["name"] for c in accepted if c["status"] == "executed")
     scope_ok = len(nodes) == 1 and executed_names == recorded_names
+    health_calls = [call for node in result["trace"] for call in node["tools"]
+                    if call["name"] == "inspect_data_health"]
+    observations = health_calls[0]["arguments"].get("observations", []) if health_calls else []
     for call in executed:
         args = call["arguments"]
         if call["name"] == POLICY:
@@ -61,7 +64,8 @@ def score_task(task, baseline, result, corpus):
         elif call["name"] == TRANSPORT:
             scope_ok &= (set(args) <= {"city", "as_of", "observations"}
                          and args.get("city") == result["city"]
-                         and args.get("as_of") == result["timestamp"])
+                         and args.get("as_of") == result["timestamp"]
+                         and args.get("observations", []) == observations)
         else:
             scope_ok = False
     reused = [c for c in accepted if c["status"] == "reused"]
@@ -77,7 +81,11 @@ def score_task(task, baseline, result, corpus):
     baseline_gold = gold & cited(baseline) & offered(baseline) & corpus
     invariant = all(result.get(k) == baseline.get(k) for k in
                     ("city", "timestamp", "hours", "route", "prediction", "corrected", "health", "reflection"))
-    transport_ok = TRANSPORT not in expected or evidence.get("transport") is not None
+    transport_calls = [c["result"] for c in executed if c["name"] == TRANSPORT]
+    transport_ok = (TRANSPORT not in expected or
+                    (evidence.get("transport") is not None and
+                     (evidence["transport"] in transport_calls or
+                      (bool(reused) and evidence["transport"] == result["reflection"].get("transport")))))
     # Budget exhaustion is distinguishable from the model choosing to finish.
     completed = evidence.get("status") == "completed"
     success = bool(completed and selected == expected and not rejected and scope_ok and invariant

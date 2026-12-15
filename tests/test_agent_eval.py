@@ -85,3 +85,22 @@ def test_task_labels_reference_actual_policy_corpus():
         assert set(t["required_tools"]) <= {POLICY, "trace_upstream_transport"}
         if t["required_clauses"]:
             assert POLICY in t["required_tools"]
+
+
+def test_transport_requires_matching_executed_or_reused_evidence():
+    task, base, result = example()
+    task["required_tools"] = ["trace_upstream_transport"]
+    task["required_clauses"] = []
+    result["briefing"] = OTHER
+    evidence = result["agent_evidence"]
+    evidence["calls"] = [{"name": "trace_upstream_transport", "status": "executed"}]
+    evidence["transport"] = {"upstream": [], "basis": "同期证据"}
+    call = {"name": "trace_upstream_transport", "arguments": {"city": "郑州", "as_of": result["timestamp"]},
+            "result": deepcopy(evidence["transport"])}
+    result["trace"][0]["tools"] = [call]
+    assert score_task(task, base, result, CORPUS)["success"]
+    call["arguments"]["observations"] = [{"city": "郑州", "pm25": 9999}]
+    assert not score_task(task, base, result, CORPUS)["scope_ok"]
+    call["arguments"].pop("observations")
+    evidence["transport"]["basis"] = "fabricated evidence"
+    assert not score_task(task, base, result, CORPUS)["transport_ok"]
