@@ -128,6 +128,13 @@ def test_synthetic_external_event_candidate_path(tmp_path):
             "city": "郑州", "as_of": "2024-12-11T23:00:00", "horizon": 24,
         })
     stamp = "2024-12-16T08:00:00"
+    prediction = tools.execute("predict_standard_model", {"city": "郑州", "as_of": stamp, "horizon": 24})
+    args = {"city": "郑州", "as_of": stamp, "forecast": prediction["forecast"], "model": "standard"}
+    result = tools.execute("calibrate_lead_specific", args)
+    assert len(result["forecast"]) == 24
+    assert result == tools.execute("calibrate_lead_specific", {**args, "observations": [
+        {"city": "郑州", "timestamp": "2024-12-16T09:00:00", "pm25": 9999}
+    ]})
     event = {
         "id": "synthetic-event-candidate",
         "cities": ["郑州"],

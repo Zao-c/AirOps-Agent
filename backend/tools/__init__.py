@@ -4,11 +4,13 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from jsonschema import Draft202012Validator
 
 from backend.models.features import ARTIFACTS, DATA_PATH, ROOT, FeatureStore
 from backend.models.training import LEAD_CEILINGS, MODEL_FILES, clipped_prediction
 from backend.models.replay import ModelMetadataError, replay_available_from
+from backend.models.calibration import HISTORY_HOURS, calibrate_by_lead, observation_shift_evidence
 
 from .policy import PolicyIndex
 from .schemas import FUNCTION_SCHEMAS
@@ -167,8 +169,11 @@ class AirQualityTools:
         return {"forecast": forecast, "residuals": residuals, "long_residuals": long_residuals,
                 "model": model, "interval_level": 0.90}
 
-    def _historical_residuals(self, estimator, issue, city_id, pm25, lead):
-        observed_at = np.arange(max(lead, issue - 47), issue + 1)
+    def _historical_residuals(self, estimator, issue, city_id, pm25, lead, *, window_hours=48, strict=False):
+        first = max(lead, issue - window_hours + 1)
+        if strict:
+            first = max(first, self.store.time_index(self.replay_available_from) + lead)
+        observed_at = np.arange(first, issue + 1)
         observed_at = observed_at[np.isfinite(pm25[observed_at, city_id])]
         if not observed_at.size:
             return []
@@ -187,6 +192,26 @@ class AirQualityTools:
 
     def calibrate_online_drift(self, residuals, forecast):
         return calibrate_online_drift(residuals, forecast)
+
+    def calibrate_lead_specific(self, city, as_of, forecast, model, observations=None):
+        issue, index, pm25 = self._observation_context(city, as_of, observations)
+        if self.store.times[issue] < self.replay_available_from:
+            raise ValueError("起报时刻早于模型可回放边界。")
+        if len(forecast) not in (24, 48) or any(
+            self.store.times[issue] + np.timedelta64(lead, "h") != pd.Timestamp(point["timestamp"])
+            for lead, point in enumerate(forecast, 1)
+        ):
+            raise ValueError("校准预测时轴须与起报时间及提前量一致。")
+        start = max(0, issue - 71)
+        peers = self.store.nearest[index, :5]
+        evidence = observation_shift_evidence(pm25[start:issue + 1, index], pm25[start:issue + 1, peers])
+        residuals = {}
+        if evidence["status"] == "regional_or_model_candidate":
+            estimator = self._model(model)["forecaster"]
+            for lead in range(1, len(forecast) + 1):
+                residuals[lead] = self._historical_residuals(
+                    estimator, issue, index, pm25, lead, window_hours=HISTORY_HOURS, strict=True)
+        return calibrate_by_lead(residuals, forecast, self.store.times[issue], evidence)
 
     def trace_upstream_transport(self, city, as_of, observations=None):
         issue, index, pm25 = self._observation_context(city, as_of, observations)

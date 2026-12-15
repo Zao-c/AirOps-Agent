@@ -33,6 +33,10 @@ FUNCTION_SCHEMAS = [
         "residuals": {"type": "array", "items": RESIDUAL_POINT},
         "forecast": {"type": "array", "items": FORECAST_POINT},
     }, ["residuals", "forecast"]),
+    function("calibrate_lead_specific", "按各提前量独立验证历史残差，并结合邻城观测证据选择保守校准。", {
+        **CONTEXT, "forecast": {"type": "array", "items": FORECAST_POINT, "minItems": 24, "maxItems": 48},
+        "model": {"type": "string", "enum": ["standard", "robust"]},
+    }, ["city", "as_of", "forecast", "model"]),
     function("trace_upstream_transport", "按风向、距离和同步浓度梯度检索可能的上游输送。", CONTEXT, ["city", "as_of"]),
     function("search_emergency_plan", "按 2024 历史标准（GB 3095-2012 / HJ 633-2012）混合检索河南应急预案。", {
         "query": {"type": "string"},

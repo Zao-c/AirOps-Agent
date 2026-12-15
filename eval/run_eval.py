@@ -169,7 +169,7 @@ def run_cases(agent, direct, cases):
             "direct_valid": citations & corpus, "direct_tokens": answer["tokens"],
             "agent_tokens": result["tokens"], "direct_ms": direct_ms, "model_ms": model_ms, "agent_ms": agent_ms,
             "calibration": next((step["result"] for step in trace_tools
-                                 if step["name"] == "calibrate_online_drift"), None),
+                                 if step["name"] in ("calibrate_online_drift", "calibrate_lead_specific")), None),
         })
         print(f"{index:02d}/{len(cases)} {group} {case.city} {case.timestamp} "
               f"{result['route']} {result['reflection']['classification']}", flush=True)
@@ -252,7 +252,9 @@ def write_report(path, agent, rows, guards, offline):
         for row in rows:
             if row["calibration"]:
                 c, replay = row["calibration"], row["case"]
-                lines.append(f"| {replay.city} {replay.timestamp} | {c['before_mae']:.2f} | {c['after_mae']:.2f} |")
+                before = "—" if c["before_mae"] is None else f"{c['before_mae']:.2f}"
+                after = "—" if c["after_mae"] is None else f"{c['after_mae']:.2f}"
+                lines.append(f"| {replay.city} {replay.timestamp} | {before} | {after} |")
     lines.extend(["", "## 逐条结果", "",
                   "| 场景 | 城市 | 预测起点（北京时间） | 时长 | 常规模型 MAE | 完整版 MAE | 路由 | 反思 |",
                   "|---|---|---|---:|---:|---:|---|---|"])
@@ -270,7 +272,8 @@ def write_report(path, agent, rows, guards, offline):
                      f"实际 `{r['route']}/{r['reflection']}`。{evidence['reason']}"
                      f"1 小时与 24 小时提前量的残差中位数分别为 "
                      f"{evidence['one_hour_median_residual']:.2f} 和 {evidence['median_residual']:.2f} µg/m³。")
-    drift_rows = [r for r in groups["drift"] if r["calibration"]]
+    drift_rows = [r for r in groups["drift"] if r["calibration"] and r["calibration"]["before_mae"] is not None
+                  and r["calibration"]["after_mae"] < r["calibration"]["before_mae"]]
     if drift_rows:
         worst = max(drift_rows, key=lambda r: mean(r["agent"][0]) - mean(r["baseline"][0]))
         gap = mean(worst["agent"][0]) - mean(worst["baseline"][0])
@@ -291,11 +294,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-mock", action="store_true", dest="offline", default=True)
     mode.add_argument("--online", action="store_false", dest="offline")
-    parser.add_argument("--output", type=Path, default=ROOT / "reports/EVAL_REPORT.md")
+    parser.add_argument("--output", type=Path, default=ROOT / "reports/EVAL_GUARDED_REPORT.md")
     args = parser.parse_args()
     # Use a separate SQLite history for each evaluation.
     with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
-        agent = AirOpsAgent(offline_mock=args.offline, trace_db=Path(temporary) / "eval.sqlite")
+        agent = AirOpsAgent(offline_mock=args.offline, trace_db=Path(temporary) / "eval.sqlite", calibration_mode="guarded")
         direct = TextGenerator(offline_mock=args.offline)
         test_start = agent.tools.metadata["testing_start"]
         cases = make_cases(load_events(), test_start, agent.tools.frame["timestamp"].max())

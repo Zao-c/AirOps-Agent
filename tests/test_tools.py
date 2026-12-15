@@ -48,7 +48,7 @@ def test_calibration_scores_before_update():
 
 
 def test_policy_and_schema(air_tools):
-    assert len(FUNCTION_SCHEMAS) == 6
+    assert len(FUNCTION_SCHEMAS) == 7
     for entry in FUNCTION_SCHEMAS:
         assert entry["type"] == "function"
         Draft202012Validator.check_schema(entry["function"]["parameters"])

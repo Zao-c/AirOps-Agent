@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 import pandas as pd
 
 from backend.agent.llm import TextGenerator
-from backend.config import TraceSettings, settings
+from backend.config import ConfigurationError, TraceSettings, settings
 from backend.trace_repository import SQLiteTraceRepository, TraceRepository
 from backend.agent.scenarios import FAULTS, inject_fault, load_events
 from backend.tools import AirQualityTools
@@ -98,11 +98,15 @@ def residual_window(points, as_of, hours):
 
 class AirOpsAgent:
     def __init__(self, offline_mock=None, trace_db=None, tools=None, events=None, trace_max_rows=None,
-                 *, trace_repository: TraceRepository | None = None):
+                 *, trace_repository: TraceRepository | None = None, calibration_mode=None):
         self.tools = AirQualityTools() if tools is None else tools
         self.text = TextGenerator(offline_mock)
         self.events = load_events() if events is None else events
-        trace_config = TraceSettings.resolve(settings(), path=trace_db, max_rows=trace_max_rows)
+        config = settings()
+        self.calibration_mode = calibration_mode if calibration_mode is not None else config.get("AIROPS_DRIFT_CALIBRATION", "guarded")
+        if self.calibration_mode not in ("guarded", "legacy"):
+            raise ConfigurationError("AIROPS_DRIFT_CALIBRATION must be guarded or legacy.")
+        trace_config = TraceSettings.resolve(config, path=trace_db, max_rows=trace_max_rows)
         self.trace_db = trace_config.path
         self.trace_max_rows = trace_config.max_rows
         self.trace_repository = (trace_repository if trace_repository is not None else
@@ -330,10 +334,17 @@ class AirOpsAgent:
                     adjusted = {k: round(max(0.0, point[k] + change), 2) for k in ("pm25", "lower", "upper")}
                     corrected.append({**point, **adjusted})
             elif drift:
-                calibration = invoke(
-                    "calibrate_online_drift", forecast=state["raw_forecast"], residuals=state["residuals"]
-                )
-                accepted = calibration["after_mae"] < calibration["before_mae"]
+                if self.calibration_mode == "legacy":
+                    calibration = invoke(
+                        "calibrate_online_drift", forecast=state["raw_forecast"], residuals=state["residuals"]
+                    )
+                    accepted = (calibration["after_mae"] is not None and calibration["before_mae"] is not None
+                                and calibration["after_mae"] < calibration["before_mae"])
+                else:
+                    calibration = invoke("calibrate_lead_specific", **transport_args,
+                                         forecast=state["raw_forecast"],
+                                         model="standard" if response["route"] == Route.STANDARD else "robust")
+                    accepted = calibration["applied"]
                 corrected = calibration["forecast"] if accepted else None
                 reflection.update(
                     classification="drift", reason="近期 1 小时与 24 小时提前量残差持续同向偏移，提示可能存在漂移。",
@@ -395,7 +406,13 @@ class AirOpsAgent:
             after = calibration.get("after_mae")
             if before is not None and after is not None:
                 action = "已采用校准曲线。" if response["reflection"]["calibration_applied"] else "沿用基线预测。"
-                lines.append(f"- 近期提前 1 小时逐点回测 MAE 从 {before:.2f} 变为 {after:.2f} µg/m³。{action}")
+                label = "分提前量历史验证" if calibration.get("method") == "lead_specific_v1" else "近期提前 1 小时逐点回测"
+                lines.append(f"- {label} MAE 从 {before:.2f} 变为 {after:.2f} µg/m³。{action}")
+            evidence = calibration.get("evidence", {})
+            if evidence.get("status") == "observation_shift_suspected":
+                lines.append("- 目标城市与邻城浓度差异常变化，提示可能存在观测偏移；保留基础预测并建议核查设备与局地污染。")
+            elif calibration.get("method") == "lead_specific_v1" and not calibration["applied"]:
+                lines.append("- 本次保留基础预测，待积累更多可验证的校准证据。")
         lines.extend(["", "### 预案与法规依据", policies["basis"]])
         if not policies["covered"]:
             lines.append("预案库未覆盖本次检索。")
