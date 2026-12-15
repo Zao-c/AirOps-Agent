@@ -46,6 +46,7 @@ class ForecastScore:
     errors: np.ndarray
     actual_mean: float
     predicted_mean: float
+    lead_errors: np.ndarray
 
     @property
     def mae(self):
@@ -62,6 +63,7 @@ def score(forecast, expected, actual):
         values[valid] - actual[valid],
         float(actual[valid].mean()) if paired else float("nan"),
         float(values[valid].mean()) if paired else float("nan"),
+        np.where(valid, values - actual, np.nan),
     )
 
 
@@ -78,7 +80,7 @@ def missing_masks(store, origin, seed):
     return {rate: candidates[:round(len(candidates) * rate / 100)] for rate in RATES}
 
 
-def run_windows(agent):
+def run_windows(agent, legacy_agent):
     tools = agent.tools
     store = tools.store
     if len(store.cities) != 18 or store.times[-1] < TEST_END:
@@ -110,9 +112,14 @@ def run_windows(agent):
             )
             if result["status"] != "ok":
                 raise RuntimeError(f"{city} {timestamp} 回放失败：{result['status']}")
+            legacy = legacy_agent.run(f"预测{city}未来24小时 PM2.5", city=city, timestamp=timestamp,
+                                      hours=HORIZON, observations=observations)
+            if legacy["status"] != "ok":
+                raise RuntimeError("旧版校准对照运行失败")
             mixed.append({
                 "city": city, "origin": origin, "category": category, "baseline": baseline,
                 "agent": score(result["corrected"] or result["prediction"], expected, actual),
+                "legacy": score(legacy["corrected"] or legacy["prediction"], expected, actual),
                 "raw": score(result["prediction"], expected, actual), "route": result["route"],
                 "health": result["health"], "reflection": result["reflection"],
                 "injected": len(observations), "tokens": result["tokens"],
@@ -207,7 +214,7 @@ def write_report(path, mixed, decay, cities):
         r".\.venv\Scripts\python.exe eval/run_rolling_backtest.py --offline-mock",
         "```", "",
         "使用本地 `data/processed/henan_aq.parquet`，以 1–9 月训练、10 月预验证并估计经验预测区间（按提前量分桶的验证残差 5%/95% 分位数）。"
-        "入冬后固定树模型，逐次更新起报前的观测和可用残差。未来提前量的天气特征使用起报时刻观测作为持久性输入。漂移校准以 1 小时历史残差估计偏差，再衰减应用于多提前量预测；漂移工况的误差变化单独报告，用于评估跨提前量迁移。每次复跑在临时目录重训两套模型并生成本报告。"
+        "入冬后固定树模型，逐次更新起报前的观测和可用残差。未来提前量的天气特征使用起报时刻观测作为持久性输入。旧版按 1 小时残差衰减校准，新版按提前量独立验证并通过邻城证据门控；两者使用相同数据。每次复跑在临时目录重训两套模型并生成本报告。"
         "离线模式替换简报引言，LightGBM、体检路由、反思校准和预案检索均实际执行。"
         f"外部文本模型消耗 {sum(row['tokens'] for row in mixed)} Token。"
         "回测未接入事后筛选的事件目录，污染事件归因分支未纳入本实验。", "",
@@ -238,6 +245,23 @@ def write_report(path, mixed, decay, cities):
     for city in cities:
         lines.append(metrics_row(city, [row for row in mixed if row["city"] == city]))
 
+    lines.extend([
+        "", "## 校准消融 · 同路由基础预测、旧版与新版", "",
+        "所有组使用相同的起报、输入和真实标签；历史验证门控与未来实测误差分别评价。", "",
+        "| 工况 | 基础 MAE | 旧版 MAE | 门控校准 MAE |", "|---|---:|---:|---:|",
+    ])
+    groups = [("整体", mixed)] + [(label, [r for r in mixed if r["category"] == key])
+                                  for key, label in SCENARIOS.items()]
+    for label, group in groups:
+        lines.append("| " + label + " | " + " | ".join(fmt(summarize(group, key)[0]) for key in ("raw", "legacy", "agent")) + " |")
+    lines.extend(["", "### 漂移工况按提前量分组", "",
+                  "| 提前量 | 有效标签 | 基础 MAE | 旧版 MAE | 门控校准 MAE |", "|---|---:|---:|---:|---:|"])
+    drift_rows = [r for r in mixed if r["category"] == "drift"]
+    for start, end in ((0, 6), (6, 12), (12, 24)):
+        values = [np.concatenate([r[key].lead_errors[start:end] for r in drift_rows]) for key in ("raw", "legacy", "agent")]
+        count = int(np.isfinite(values[0]).sum())
+        metrics = [fmt(float(np.mean(np.abs(x[np.isfinite(x)])))) if count else "—" for x in values]
+        lines.append(f"| {start + 1}–{end}h | {count} | " + " | ".join(metrics) + " |")
     lines.extend([
         "", "## 随机缺失率衰减 · 常规模型与鲁棒模型", "",
         "复用同一批起报点与标签，每档从区域 48 小时有值的城市小时中无放回随机遮蔽。"
@@ -272,7 +296,7 @@ def write_report(path, mixed, decay, cities):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline-mock", action="store_true", default=True, help="Use the local briefing text (default)")
-    parser.add_argument("--output", type=Path, default=ROOT / "reports/ROLLING_BACKTEST_REPORT.md")
+    parser.add_argument("--output", type=Path, default=ROOT / "reports/ROLLING_BACKTEST_GUARDED_REPORT.md")
     args = parser.parse_args()
     started = perf_counter()
     with TemporaryDirectory(prefix="airops-rolling-", dir=ROOT / "artifacts") as temporary:
@@ -280,8 +304,10 @@ def main():
         train(DATA_PATH, directory, validation_start=VALIDATION_START, testing_start=TEST_START)
         tools = AirQualityTools(data_path=DATA_PATH, artifacts_dir=directory)
         agent = AirOpsAgent(offline_mock=args.offline_mock, tools=tools,
-                            events=[], trace_db=directory / "rolling.sqlite")
-        mixed, decay = run_windows(agent)
+                            events=[], trace_db=directory / "rolling.sqlite", calibration_mode="guarded")
+        legacy = AirOpsAgent(offline_mock=args.offline_mock, tools=tools,
+                             events=[], trace_db=directory / "legacy.sqlite", calibration_mode="legacy")
+        mixed, decay = run_windows(agent, legacy)
         write_report(args.output, mixed, decay, tools.store.cities)
     print(f"{args.output} ({perf_counter() - started:.1f} s)")
 

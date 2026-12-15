@@ -4,11 +4,11 @@ import pytest
 from jsonschema import Draft202012Validator, ValidationError
 
 from backend.agent.scenarios import inject_fault
-from backend.tools import FUNCTION_SCHEMAS, calibrate_online_drift
+from backend.tools import AirQualityTools, FUNCTION_SCHEMAS, VALIDATORS, calibrate_online_drift
 
 
 @pytest.mark.parametrize("fault,expected", [(None, "standard"), ("high_missing", "robust"),
-                                            ("sensor_fault", "sensor_clean")])
+                                            ("sensor_fault", "sensor_cleaned")])
 def test_health_routes_on_observations(air_tools, fault, expected):
     city, stamp = "郑州", "2024-12-16T08:00:00"
     overrides = inject_fault(air_tools.frame, city, stamp, fault) if fault else []
@@ -47,11 +47,17 @@ def test_calibration_scores_before_update():
     assert result["forecast"][0]["pm25"] > points[0]["pm25"] == 80
 
 
-def test_policy_and_schema(air_tools):
-    assert len(FUNCTION_SCHEMAS) == 6
+def test_tool_registration_and_schema():
+    names = [entry["function"]["name"] for entry in FUNCTION_SCHEMAS]
+    assert len(names) == len(set(names))
+    assert set(names) == set(VALIDATORS)
     for entry in FUNCTION_SCHEMAS:
         assert entry["type"] == "function"
         Draft202012Validator.check_schema(entry["function"]["parameters"])
+        assert callable(getattr(AirQualityTools, entry["function"]["name"]))
+
+
+def test_policy_and_schema(air_tools):
     with pytest.raises(ValidationError):
         air_tools.execute("predict_standard_model", {"city": "郑州", "as_of": "2024-12-16", "horizon": 72})
     response = air_tools.execute("search_emergency_plan", {

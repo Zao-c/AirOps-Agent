@@ -33,12 +33,32 @@
 
     <div class="workspace">
       <aside class="panel controls" aria-labelledby="controls-title">
-        <div class="panel-head"><h2 id="controls-title">场景控制台</h2></div>
+        <div class="panel-head"><h2 id="controls-title">研判任务</h2></div>
         <div id="scenarios" class="scenarios" aria-label="预设回放"></div>
         <form id="query-form">
           <label for="query">自由研判</label>
-          <textarea id="query" maxlength="1000" required placeholder="预测洛阳 2024-12-20 08:00 未来 24 小时 PM2.5"></textarea>
+          <p id="replay-range" class="chart-note" aria-live="polite"></p>
+          <textarea id="query" aria-describedby="replay-range" maxlength="1000" required placeholder="预测洛阳 2024-12-20 08:00 未来 24 小时 PM2.5"></textarea>
+          <details class="task-parameters">
+            <summary>指定回放参数（可选）</summary>
+            <label for="target-city">城市</label>
+            <select id="target-city"><option value="">由文本识别</option></select>
+            <label for="target-time">起报时间（北京时间）</label>
+            <input type="datetime-local" id="target-time" step="3600">
+            <p id="city-range" class="hint"></p>
+            <label for="target-hours">预测时长</label>
+            <select id="target-hours"><option value="">由文本识别</option><option value="24">24 小时</option><option value="48">48 小时</option></select>
+            <label for="target-fault">受控故障注入</label>
+            <select id="target-fault"><option value="">原始观测</option><option value="high_missing">高缺失</option><option value="sensor_fault">观测异常</option><option value="drift">持续偏移</option></select>
+          </details>
           <button type="submit" class="submit">运行研判 <span aria-hidden="true">→</span></button>
+          <button type="button" id="cancel-run" class="secondary" hidden>停止等待</button>
+          <p id="request-note" class="hint" role="status" aria-live="polite">选择预设或输入研判任务。</p>
+        </form>
+        <form id="trace-form">
+          <label for="trace-id">恢复历史轨迹</label>
+          <input id="trace-id" type="text" required maxlength="64" placeholder="输入 trace_id" autocomplete="off" spellcheck="false">
+          <button type="submit" class="secondary">读取轨迹</button>
         </form>
       </aside>
 
@@ -57,17 +77,24 @@
             <li><i class="key limit"></i><span class="mono">75</span> 日均参考</li>
           </ul>
           <div id="chart" role="img" aria-label="历史实测、模型预测与二级日均限值参考线"></div>
+          <details id="forecast-data" class="forecast-data" hidden><summary>查看逐小时预测数据</summary><div id="forecast-table" class="table-scroll"></div></details>
           <p id="chart-note" class="chart-note">红虚线为 2024 历史回放口径：GB 3095—2012 二级 PM2.5 日均限值 <span class="mono">75 µg/m³</span>，小时曲线用于趋势对照。</p>
         </article>
 
         <article class="panel briefing">
-          <div class="panel-head"><h2>研判简报</h2></div>
+          <div class="panel-head"><h2>研判简报</h2><button id="export-result" class="secondary compact" type="button" disabled>导出 JSON</button></div>
+          <p id="result-identity" class="result-identity mono" hidden></p>
           <div id="briefing" class="briefing-body"><p>选择预设场景，或输入城市与预测时段。</p></div>
+        </article>
+        <article class="panel evidence-panel">
+          <div class="panel-head"><h2>证据工作区</h2><span id="evidence-count" class="mono hint"></span></div>
+          <div id="evidence" class="evidence-body"><p class="hint">完成研判后展示诊断决策、模型与法规证据。</p></div>
         </article>
       </section>
 
       <aside class="panel trace" aria-labelledby="trace-title">
         <div class="panel-head"><h2 id="trace-title">推理轨迹</h2><span id="time-total" class="mono"></span></div>
+        <div id="trace-summary" class="trace-summary" hidden></div>
         <ol id="timeline" class="timeline"></ol>
         <p id="trace-empty" class="empty">运行后显示各步骤的判断、工具和耗时。</p>
         <div class="aqi-scale" aria-label="AQI 六级色标">
