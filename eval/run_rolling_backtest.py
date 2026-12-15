@@ -48,6 +48,8 @@ class ForecastScore:
     actual_mean: float
     predicted_mean: float
     lead_errors: np.ndarray
+    interval_hits: int
+    interval_width_sum: float
 
     @property
     def mae(self):
@@ -56,7 +58,11 @@ class ForecastScore:
 
 def score(forecast, expected, actual):
     values = np.asarray(forecast["values"], dtype=float)
-    if not pd.DatetimeIndex(forecast["timestamps"]).equals(expected) or not np.isfinite(values).all():
+    lower, upper = (np.asarray(forecast[key], dtype=float) for key in ("lower", "upper"))
+    if (not pd.DatetimeIndex(forecast["timestamps"]).equals(expected)
+            or values.shape != actual.shape or lower.shape != values.shape or upper.shape != values.shape
+            or not np.isfinite([values, lower, upper]).all()
+            or not ((0 <= lower) & (lower <= values) & (values <= upper)).all()):
         raise ValueError(f"预测时轴或数值不完整：{expected[0]}")
     valid = np.isfinite(actual)
     paired = valid.sum() >= HISTORICAL_PM25_MIN_DAILY_HOURS
@@ -65,6 +71,8 @@ def score(forecast, expected, actual):
         float(actual[valid].mean()) if paired else float("nan"),
         float(values[valid].mean()) if paired else float("nan"),
         np.where(valid, values - actual, np.nan),
+        int(((lower[valid] <= actual[valid]) & (actual[valid] <= upper[valid])).sum()),
+        float((upper[valid] - lower[valid]).sum()),
     )
 
 
@@ -117,12 +125,16 @@ def run_windows(agent, legacy_agent):
                                       hours=HORIZON, observations=observations)
             if legacy["status"] != "ok":
                 raise RuntimeError("旧版校准对照运行失败")
+            # Calibration is the only intended difference between these two arms.
+            if any(result[key] != legacy[key] for key in ("route", "forecast_model", "prediction", "health")):
+                raise RuntimeError(f"{city} {timestamp} 校准消融的基础预测或路由不一致")
             mixed.append({
                 "city": city, "origin": origin, "category": category, "baseline": baseline,
                 "agent": score(result["corrected"] or result["prediction"], expected, actual),
                 "legacy": score(legacy["corrected"] or legacy["prediction"], expected, actual),
                 "raw": score(result["prediction"], expected, actual), "route": result["route"],
                 "health": result["health"], "reflection": result["reflection"],
+                "legacy_reflection": legacy["reflection"],
                 "injected": len(observations), "tokens": result["tokens"],
             })
 
@@ -146,6 +158,24 @@ def summarize(rows, key):
     mae = float(np.abs(errors).mean()) if errors.size else float("nan")
     rmse = float(np.sqrt(np.mean(errors ** 2))) if errors.size else float("nan")
     return mae, rmse, errors.size, len(eligible), false_positives, len(negatives)
+
+
+def interval_metrics(rows, key):
+    scores = [row[key] for row in rows]
+    count = sum(item.errors.size for item in scores)
+    if not count:
+        return count, float("nan"), float("nan")
+    return count, sum(item.interval_hits for item in scores) / count, sum(item.interval_width_sum for item in scores) / count
+
+
+def calibration_outcomes(rows, key):
+    applied = [r for r in rows if r["reflection" if key == "agent" else "legacy_reflection"].get("calibration_applied")]
+    paired = [r for r in applied if r["raw"].errors.size]
+    differences = np.asarray([r[key].mae - r["raw"].mae for r in paired])
+    return {"applied": len(applied), "scored": len(paired),
+            "improved": int((differences < -1e-9).sum()),
+            "worsened": int((differences > 1e-9).sum()),
+            "tied": int((np.abs(differences) <= 1e-9).sum())}
 
 
 def fmt(value):
@@ -225,7 +255,7 @@ def write_report(path, mixed, decay, cities):
         "常规保留原始观测，高缺失遮蔽区域可用观测的 45%，单站故障把目标站最近一条可用值设为 999，"
         "漂移从观测窗首小时起，在目标站逐步叠加偏差，第 8 小时后达到 +60 并保持。"
         "目标站无可用观测时，单站故障和漂移无可注入值。"
-        "两组输入及真实标签逐窗配对。", "",
+        "三种校准对照的输入及真实标签逐窗配对，并核验基础预测、模型版本、路由和体检一致。", "",
         "## 混合工况 · 常规 LightGBM 与动态路由加反思", "",
         f"MAE 与 RMSE 汇总所有可配对的小时。24h 可评窗口需至少 {HISTORICAL_PM25_MIN_DAILY_HOURS} 个真实标签小时，"
         f"在同一批小时上算预测与实测均值。误报率是实测均值 ≤{THRESHOLD} 的窗口中预测均值 >{THRESHOLD} 的比例。"
@@ -255,6 +285,18 @@ def write_report(path, mixed, decay, cities):
                                   for key, label in SCENARIOS.items()]
     for label, group in groups:
         lines.append("| " + label + " | " + " | ".join(fmt(summarize(group, key)[0]) for key in ("raw", "legacy", "agent")) + " |")
+    lines.extend(["", "### 实际应用校准的配对结果", "",
+                  "按同一路由基础预测比较未来实测 MAE，仅在存在有效标签的已应用城次计算改善、退化和平局。", "",
+                  "| 校准策略 | 应用城次 | 有标签城次 | 改善 | 退化 | 持平 |", "|---|---:|---:|---:|---:|---:|"])
+    for key, label in (("legacy", "旧版"), ("agent", "门控")):
+        outcome = calibration_outcomes(mixed, key)
+        lines.append("| " + label + " | " + " | ".join(str(outcome[k]) for k in ("applied", "scored", "improved", "worsened", "tied")) + " |")
+    lines.extend(["", "### 经验预测区间的实际覆盖与宽度", "",
+                  "按相同有效实测小时汇总，目标覆盖水平为 90%；平移区间的实测覆盖须单独验证。", "",
+                  "| 预测组 | 有效标签小时 | 实测覆盖率 | 平均区间宽度 |", "|---|---:|---:|---:|"])
+    for key, label in (("baseline", "单一常规"), ("raw", "同路由基础"), ("legacy", "旧版校准"), ("agent", "门控校准")):
+        count, coverage, width = interval_metrics(mixed, key)
+        lines.append(f"| {label} | {count} | {fmt(100 * coverage)}% | {fmt(width)} |")
     lines.extend(["", "### 漂移工况按提前量分组", "",
                   "| 提前量 | 有效标签 | 基础 MAE | 旧版 MAE | 门控校准 MAE |", "|---|---:|---:|---:|---:|"])
     drift_rows = [r for r in mixed if r["category"] == "drift"]

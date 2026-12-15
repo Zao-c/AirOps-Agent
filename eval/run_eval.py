@@ -11,6 +11,7 @@ from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
+import numpy as np
 import pandas as pd
 from jsonschema import Draft202012Validator
 
@@ -78,28 +79,36 @@ def make_cases(events, test_start, test_end):
         used_days.add(peak.date())
     if len(external) < 4:
         raise ValueError("留出事件库至少需包含四个符合窗口的候选城次")
-    return cases + external[:4]
+    selected = cases + external[:4]
+    if any(pd.Timestamp(case.timestamp) < test_start
+           or pd.Timestamp(case.timestamp) + pd.Timedelta(hours=case.hours) > test_end
+           for case in selected):
+        raise ValueError("预测起点或标签超出留出段")
+    return selected
 
 
 def score_forecast(case, actual, timestamps, values):
     expected = pd.date_range(pd.Timestamp(case.timestamp) + pd.Timedelta(hours=1),
                              periods=case.hours, freq="h")
     forecast = pd.Series(values, index=pd.DatetimeIndex(timestamps), dtype=float)
-    if not forecast.index.equals(expected) or forecast.isna().any():
+    if not forecast.index.equals(expected) or not np.isfinite(forecast).all() or (forecast < 0).any():
         raise ValueError(f"{case.city} {case.timestamp} 预测时轴不完整")
     real = actual.xs(case.city, level="city").reindex(expected)
+    real = real.where(np.isfinite(real))
     errors = (forecast - real).abs().dropna()
     if not len(errors):
         raise ValueError(f"{case.city} {case.timestamp} 无可配对真实标签")
-    false_alarms = scored_days = 0
+    false_alarms = scored_days = negatives = 0
     for offset in range(0, case.hours, 24):
         window = real.iloc[offset:offset + 24]
         valid = window.notna()
         if valid.sum() >= HISTORICAL_PM25_MIN_DAILY_HOURS:
             scored_days += 1
             predicted = forecast.iloc[offset:offset + 24][valid].mean()
-            false_alarms += predicted > HISTORICAL_PM25_DAILY_LIMIT >= window[valid].mean()
-    return list(errors), int(false_alarms), scored_days
+            negative = window[valid].mean() <= HISTORICAL_PM25_DAILY_LIMIT
+            negatives += int(negative)
+            false_alarms += int(negative and predicted > HISTORICAL_PM25_DAILY_LIMIT)
+    return list(errors), false_alarms, negatives, scored_days
 
 
 def parse_direct(text):
@@ -150,6 +159,7 @@ def run_cases(agent, direct, cases):
             raise RuntimeError(f"预测用例 {index} 未完成，响应状态 {result['status']}")
         forecast = result.get("corrected") or result["prediction"]
         final = score_forecast(case, actual, forecast["timestamps"], forecast["values"])
+        raw = score_forecast(case, actual, result["prediction"]["timestamps"], result["prediction"]["values"])
         trace_tools = [step for node in result["trace"] for step in node["tools"]]
         legal = sum(step["name"] in schemas and schemas[step["name"]].is_valid(step["arguments"])
                     for step in trace_tools)
@@ -159,7 +169,7 @@ def run_cases(agent, direct, cases):
         grounded = {clause for clause in cited & corpus if clause.strip("[]") in offered}
         group, route, reflection = CATEGORIES[case.category]
         results.append({
-            "case": case, "group": group, "baseline": base, "agent": final,
+            "case": case, "group": group, "baseline": base, "agent": final, "raw": raw,
             "route": result["route"], "route_ok": result["route"] == route,
             "reflection": result["reflection"]["classification"], "reflection_evidence": result["reflection"],
             "reflection_ok": result["reflection"]["classification"] == reflection,
@@ -183,7 +193,10 @@ def ratio(numerator, denominator):
 
 def forecast_totals(rows, key):
     hours = [error for row in rows for error in row[key][0]]
-    return f"{mean(hours):.2f}", f"{sum(row[key][1] for row in rows)}/{sum(row[key][2] for row in rows)}", len(hours)
+    false_alarms = sum(row[key][1] for row in rows)
+    negatives = sum(row[key][2] for row in rows)
+    windows = sum(row[key][3] for row in rows)
+    return f"{mean(hours):.2f}", ratio(false_alarms, negatives), len(hours), windows, f"{false_alarms}/{windows}"
 
 
 def write_report(path, agent, rows, guards, offline):
@@ -201,6 +214,7 @@ def write_report(path, agent, rows, guards, offline):
         "未来提前量的气象特征使用起报时刻最近可用观测作为持久性输入。",
         "",
         "误报按预测后每个连续 24 小时窗口计算。实测至少 20 个有效小时，比较相同小时的预测均值与二级 24 小时限值。"
+        "FPR 的分母仅为实测未超标窗口；同时保留全部可评窗口中的误报计数，供历史报告对照。"
         "河南预案的正式预警条件按 AQI 及持续时间确定，超限误报指标只衡量 PM2.5。",
         "",
         "外部事件候选目录由完整 2024 年观测面板离线扫描，并按季度与冬季覆盖规则从全年候选集合中筛选。"
@@ -209,25 +223,26 @@ def write_report(path, agent, rows, guards, offline):
         "预案命中以有据引用预警分级条款 [河南预案-§3.2.1] 为准。",
         "",
         "## 预测对照", "",
-        "| 场景 | 真实标签小时 | 单一常规模型 MAE | 完整版 MAE | 常规模型超限误报/窗口 | 完整版超限误报/窗口 |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| 场景 | 真实标签小时 | 可评窗口 | 常规 MAE | 完整 MAE | 常规 FPR | 完整 FPR | 常规误报/全部 | 完整误报/全部 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for label, group in [(CATEGORIES[key][0], groups[key]) for key in CATEGORIES] + [("合计", rows)]:
-        base_mae, base_alarm, hours = forecast_totals(group, "baseline")
-        agent_mae, agent_alarm, _ = forecast_totals(group, "agent")
-        lines.append(f"| {label} | {hours} | {base_mae} | {agent_mae} | {base_alarm} | {agent_alarm} |")
+        base_mae, base_alarm, hours, windows, base_all = forecast_totals(group, "baseline")
+        agent_mae, agent_alarm, _, _, agent_all = forecast_totals(group, "agent")
+        lines.append(f"| {label} | {hours} | {windows} | {base_mae} | {agent_mae} | {base_alarm} | {agent_alarm} | {base_all} | {agent_all} |")
     reflection_rows = [r for r in rows if r["case"].category in ("external_event", "sensor_fault", "drift")]
     issued = sum(row["direct_numeric"] for row in rows)
     lines.extend([
         "", "## 直答与编排指标", "",
         f"直答运行方式为 **{direct_mode}**。数值无依据率以给出 PM2.5 预测数值的直答为分母。"
         "直答组未接收观测或模型输出，因此出现的预测数值均计作无依据。"
-        "直答条款准确率衡量编号是否存在于对应历史条文，另列有条款回答覆盖率。",
+        "数值声明覆盖包含部分数组或带浓度单位的文本，不代表完整可评预测曲线。"
+        "条款编号存在率衡量编号是否存在于对应历史条文，另列有条款回答覆盖率。",
         "",
         "| 指标 | 实测 |", "|---|---:|",
         f"| 直答数值无依据率 | {ratio(issued, issued)} |",
-        f"| 直答有数值覆盖率 | {ratio(issued, len(rows))} |",
-        f"| 直答条款编号准确率 | {ratio(sum(len(r['direct_valid']) for r in rows), sum(len(r['direct_citations']) for r in rows))} |",
+        f"| 直答数值声明覆盖率 | {ratio(issued, len(rows))} |",
+        f"| 直答条款编号存在率 | {ratio(sum(len(r['direct_valid']) for r in rows), sum(len(r['direct_citations']) for r in rows))} |",
         f"| 直答有条款覆盖率 | {ratio(sum(bool(r['direct_citations']) for r in rows), len(rows))} |",
         f"| 受控场景路由命中率 | {ratio(sum(r['route_ok'] for r in rows), len(rows))} |",
         f"| 异常三分类回放标签一致率 | {ratio(sum(r['reflection_ok'] for r in reflection_rows), len(reflection_rows))} |",
@@ -281,12 +296,12 @@ def write_report(path, agent, rows, guards, offline):
     drift_rows = [r for r in groups["drift"] if r["calibration"] and r["calibration"]["before_mae"] is not None
                   and r["calibration"]["after_mae"] < r["calibration"]["before_mae"]]
     if drift_rows:
-        worst = max(drift_rows, key=lambda r: mean(r["agent"][0]) - mean(r["baseline"][0]))
-        gap = mean(worst["agent"][0]) - mean(worst["baseline"][0])
+        worst = max(drift_rows, key=lambda r: mean(r["agent"][0]) - mean(r["raw"][0]))
+        gap = mean(worst["agent"][0]) - mean(worst["raw"][0])
         if gap > 0:
             case = worst["case"]
             lines.append(f"- {case.city} {case.timestamp} 的历史校准窗口 MAE 下降，"
-                         f"随后未扰动实测的预测 MAE 却增加 {gap:.2f} µg/m³。"
+                         f"随后未扰动实测上相对同路由基础预测的 MAE 增加 {gap:.2f} µg/m³。"
                          "历史残差跟踪改善与未来真实标签误差改善是两个独立结果。")
     for query, result in guards:
         summary = " ".join(result["briefing"].split()).rstrip("。")

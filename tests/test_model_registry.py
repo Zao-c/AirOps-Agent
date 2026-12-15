@@ -101,6 +101,20 @@ def test_invalid_model_output_is_rejected(output):
         predict_checked(Invalid(), np.zeros((2, len(FEATURES)), dtype=np.float32))
 
 
+@pytest.mark.parametrize("tool", ["predict_standard_model", "predict_missing_robust_model"])
+def test_future_raw_observations_and_weather_cannot_change_forecast(trained_demo, monkeypatch, tool):
+    store = trained_demo.store
+    issue = store.time_index(STAMP)
+    args = {"city": "郑州", "as_of": STAMP, "horizon": 24}
+    before = trained_demo.execute(tool, args)
+    pm25, weather = store.pm25.copy(), store.weather.copy()
+    pm25[issue + 1:] = 99999
+    weather[issue + 1:] = -99999
+    monkeypatch.setattr(store, "pm25", pm25)
+    monkeypatch.setattr(store, "weather", weather)
+    assert trained_demo.execute(tool, args) == before
+
+
 def test_invalid_adapter_interval_is_rejected_at_registration(trained_demo):
     class BadInterval(TestAdapter):
         def interval_for(self, lead):
