@@ -378,7 +378,8 @@ const reviewLabels = {
 const reviewReasons = {
   residual_gate_not_triggered: "残差处于常规范围", health_gate_priority: "观测体检优先",
   retrospective_event_candidate: "事后事件目录仅作候选解释", insufficient_diagnostic_evidence: "诊断证据待补充",
-  lead_evidence_verified: "提前量证据一致性复核通过", explicit_experimental_mode: "显式实验策略",
+  validated_leads: "历史校准验证通过", lead_evidence_verified: "历史版本复核通过",
+  explicit_experimental_mode: "显式实验策略",
   legacy_validation_gate_passed: "旧版历史验证门槛通过",
 };
 
@@ -414,7 +415,7 @@ function updateEvidence(result) {
     ["诊断", classifications[reflection.classification] || reflection.classification],
     ["决策", reviewLabels[review?.decision] || review?.decision || "历史记录"],
     ["理由", reviewReasons[review?.reason] || review?.reason || reflection.reason],
-    ["复核通过提前量", review?.accepted_leads?.length ?? "—"],
+    ["校准验证通过提前量", review?.accepted_leads?.length ?? "—"],
     ["24h 提前量残差中位数", reflection.median_residual == null ? "—" : reflection.median_residual + " µg/m³"],
   ]));
   const transport = result.agent_evidence?.transport || reflection.transport;

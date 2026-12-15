@@ -73,9 +73,9 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
     elif review.get("decision") == "apply_legacy_event_adjustment":
         lines.append("- 当前为显式旧版事件调整实验，曲线修正属于经验情景。")
     elif review.get("decision") == "apply_guarded_calibration":
-        lines.append(f"- 校准复核通过 {len(review['accepted_leads'])} 个提前量，其他提前量沿用基线。")
+        lines.append(f"- 历史校准验证通过 {len(review['accepted_leads'])} 个提前量，其他提前量沿用基线。")
     elif response["reflection"].get("calibration", {}).get("applied") is True and not response["reflection"]["calibration_applied"]:
-        lines.append("- 校准候选未通过最终曲线与证据一致性检查，保留基线预测。")
+        lines.append("- 校准候选曲线与应用契约不一致，保留基线预测。")
     lines.extend(["", "### 预案与法规依据", policies["basis"]])
     if not policies["covered"]:
         lines.append("预案库未覆盖本次检索。")

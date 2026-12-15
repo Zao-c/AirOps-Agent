@@ -48,6 +48,7 @@ class ForecastModel(Protocol):
     info: ModelInfo
 
     def predict(self, features: np.ndarray, *, one_step: bool = False) -> np.ndarray: ...
+    # Empirical bounds are fixed for the lifetime of the registered model.
     def interval_for(self, lead: int) -> tuple[float, float]: ...
 
 
@@ -58,14 +59,6 @@ def predict_checked(model: ForecastModel, features, *, one_step=False):
     if values.shape != (len(features),) or not np.isfinite(values).all() or np.any(values < 0):
         raise ModelMetadataError("预测模型返回无效的浓度序列。")
     return values
-
-
-def interval_checked(model: ForecastModel, lead):
-    bounds = model.interval_for(int(lead))
-    if (len(bounds) != 2 or not np.isfinite(bounds).all()
-            or not bounds[0] <= 0 <= bounds[1]):
-        raise ModelMetadataError("预测区间与模型契约不一致。")
-    return float(bounds[0]), float(bounds[1])
 
 
 class LightGBMForecast:
@@ -131,8 +124,13 @@ class ModelRegistry:
                 or not 0 < info.interval_level < 1 or not info.version or not info.family
                 or (key == "robust" and not info.robust_training)):
             raise ModelMetadataError("模型能力与调度路由或回放时间契约不一致。")
-        for lead in range(1, 49):
-            interval_checked(model, lead)
+        # Native LightGBM has six fixed buckets; other adapters may vary by lead.
+        leads = LEAD_CEILINGS if isinstance(model, LightGBMForecast) else range(1, 49)
+        for lead in leads:
+            bounds = model.interval_for(lead)
+            if (len(bounds) != 2 or not np.isfinite(bounds).all()
+                    or not bounds[0] <= 0 <= bounds[1]):
+                raise ModelMetadataError("预测区间与模型契约不一致。")
 
     def get(self, key):
         if key not in MODEL_FILES:

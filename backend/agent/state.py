@@ -1,4 +1,5 @@
 """Shared workflow state and typed dependency ports."""
+from collections.abc import Callable
 from typing import Any, Protocol, TypedDict
 
 class Observation(TypedDict):
@@ -54,16 +55,7 @@ class HistoryReader(Protocol):
                  observations: list[Observation]) -> list[dict[str, Any]]: ...
 
 
-class IntroductionGenerator(Protocol):
-    def __call__(self, context: str) -> tuple[str, int, str]: ...
-
-
-class FaultInjector(Protocol):
-    def __call__(self, city: str, as_of: Any, fault: str, seed: int) -> list[Observation]: ...
-
-
+IntroductionGenerator = Callable[[str], tuple[str, int, str]]
+FaultInjector = Callable[[str, Any, str, int], list[Observation]]
 NodeResult = tuple[dict[str, Any], dict[str, Any]]
-
-
-class NodeHandler(Protocol):
-    def __call__(self, state: State, invoke: ToolInvoker) -> NodeResult: ...
+NodeHandler = Callable[[State, ToolInvoker], NodeResult]

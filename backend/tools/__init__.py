@@ -7,7 +7,7 @@ import pandas as pd
 from jsonschema import Draft202012Validator
 
 from backend.models.features import ARTIFACTS, DATA_PATH, ROOT, FeatureStore
-from backend.models.registry import ModelRegistry, interval_checked, predict_checked
+from backend.models.registry import ModelRegistry, predict_checked
 from backend.models.replay import ModelMetadataError
 from backend.models.calibration import HISTORY_HOURS, calibrate_by_lead, observation_shift_evidence
 
@@ -155,7 +155,7 @@ class AirQualityTools:
         predictions = predict_checked(trained, features)
         forecast = []
         for lead, prediction in zip(leads, predictions, strict=True):
-            lower, upper = interval_checked(trained, lead)
+            lower, upper = trained.interval_for(int(lead))
             forecast.append({"timestamp": (self.store.times[issue] + np.timedelta64(int(lead), "h")).isoformat(),
                              "pm25": rounded(prediction), "lower": rounded(max(0, prediction + lower)),
                              "upper": rounded(prediction + upper)})

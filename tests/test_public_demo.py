@@ -1,5 +1,6 @@
 """Run real model training and the API on synthetic data in public CI."""
 import pytest
+from backend.models.replay import ModelMetadataError
 from fastapi.testclient import TestClient
 
 from backend.agent.graph import AirOpsAgent
@@ -416,3 +417,23 @@ def test_request_and_analysis_logs_use_metadata_not_payload(demo_client, caplog)
     assert any("route=/api/traces/{trace_id} status=200" in line for line in messages)
     assert any("analysis trace_id=" + trace_id in line and "status=ok" in line for line in messages)
     assert all(marker not in line for line in messages)
+
+
+@pytest.mark.parametrize("exception,code", [
+    (FileNotFoundError("private-path"), "ARTIFACTS_UNAVAILABLE"),
+    (ModelMetadataError("模型元信息无效"), "INVALID_MODEL_METADATA"),
+])
+def test_runtime_errors_share_api_contract(monkeypatch, exception, code):
+    from types import SimpleNamespace
+
+    def fail(*args, **kwargs):
+        raise exception
+
+    runtime = SimpleNamespace(tools=SimpleNamespace(check_ready=fail, describe_models=fail), run=fail)
+    monkeypatch.setattr("backend.main.AirOpsAgent", lambda **kwargs: runtime)
+    with TestClient(create_app(offline_mock=True)) as client:
+        for response in (client.get("/health/ready"), client.get("/api/models"),
+                         client.post("/api/analyze", json={"query": "预测郑州未来24小时"})):
+            assert response.status_code == 503
+            assert response.json()["code"] == code
+            assert "private-path" not in response.text

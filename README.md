@@ -46,7 +46,7 @@ flowchart LR
 
 ## 实测基准
 
-以下数值为旧版校准策略和旧版文本引言模式的历史实测记录。新 Function Calling 节点的耗时、Token 与任务表现需要独立复验。当前新增 guarded 逐提前量校准、邻城观测偏移门控与最终证据一致性复核，真实数据效果待复验。事件候选默认保留基线，可通过 `AIROPS_EVENT_CORRECTION=legacy` 或评测参数 `--event-correction legacy` 对照旧版事件调整。执行 `python eval/run_rolling_backtest.py --offline-mock` 可生成新旧策略和同路由基础预测的配对评测报告（默认独立输出）。
+以下数值为旧版校准策略和旧版文本引言模式的历史实测记录。新 Function Calling 节点的耗时、Token 与任务表现需要独立复验。当前新增 guarded 逐提前量校准、邻城观测偏移门控与曲线应用契约检查，真实数据效果待复验。事件候选默认保留基线，可通过 `AIROPS_EVENT_CORRECTION=legacy` 或评测参数 `--event-correction legacy` 对照旧版事件调整。执行 `python eval/run_rolling_backtest.py --offline-mock` 可生成新旧策略和同路由基础预测的配对评测报告（默认独立输出）。
 
 ### 1. 冬季滚动回测（2024 年 11–12 月，8 起报点 × 18 城 = 144 城次；3,456 预测城市小时，其中 3,264 个有效标签，MAE µg/m³）
 
