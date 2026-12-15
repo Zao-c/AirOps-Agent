@@ -87,7 +87,7 @@ def test_hybrid_fusion_matches_independent_channel_ranks(index):
     assert {m["clause"] for m in hybrid} == set(expected)
     assert all(m["score"] == pytest.approx(expected[m["clause"]], abs=1e-6) for m in hybrid)
     assert [m["score"] for m in hybrid] == sorted((m["score"] for m in hybrid), reverse=True)
-    assert index.rank("ＰＭ２．５ 日均数据有效性 小时") == hybrid
+    assert index.rank("ＰＭ２．５ 日均数据有效性 小时", limit=len(index.documents)) == hybrid
 
 
 def test_retrieval_scoring_known_counterexample():
