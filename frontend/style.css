@@ -283,3 +283,16 @@ input, select { font: inherit; color: var(--text); width: 100%; min-width: 0; ba
 .table-scroll th, .table-scroll td { padding: 5px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
 .table-scroll th:first-child, .table-scroll td:first-child { text-align: left; }
 .table-scroll th { position: sticky; top: 0; background: var(--inset); color: var(--muted); }
+
+@media (max-width: 720px) {
+  .masthead { flex-wrap: wrap; }
+  .station, .mast-meta, .station > div { min-width: 0; max-width: 100%; }
+  .mast-meta { justify-content: start; overflow-wrap: anywhere; }
+  .panel, .main-panel, .step-card, .evidence-body, .forecast-data, .table-scroll { min-width: 0; }
+  .main-panel { grid-template-columns: minmax(0, 1fr); }
+  .evidence-body { grid-template-columns: minmax(0, 1fr); }
+  .panel-head > div, .step-head h3 { min-width: 0; }
+  .panel-head, .briefing-body, .step-card { overflow-wrap: anywhere; }
+  .forecast .panel-head { flex-wrap: wrap; }
+  #status { max-width: 100%; }
+}
