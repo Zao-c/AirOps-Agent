@@ -113,3 +113,15 @@ def test_public_ablation_uses_same_tasks_and_excludes_anchors(index):
             assert all(item["retrieval"]["method"] in (method, "exact") for item in row["evidence"])
     # Strong, distinctive lexical query should retrieve the corresponding rule.
     assert "[GB3095-§6.4]" in [m["clause"] for m in index.rank("PM2.5 日均数据有效性 20 个有效小时", limit=3)]
+
+
+def test_abstention_separates_unknown_reference_from_natural_language(index):
+    tasks = json.loads(TASKS.read_text(encoding="utf-8"))
+    for method in METHODS:
+        report = evaluate(index, tasks, method)
+        summary = report["summary"]
+        assert summary["natural_language_negative_queries"] == 2
+        assert summary["explicit_reference_negative_queries"] == 1
+        assert summary["explicit_reference_abstention_rate"] == 1
+        assert summary["abstention_rate"] == pytest.approx(
+            (2 * summary["natural_language_abstention_rate"] + 1) / 3)

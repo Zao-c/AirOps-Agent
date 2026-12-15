@@ -25,11 +25,15 @@ def score_ranking(ranked, relevant):
 
 
 def evaluate(index, tasks, method):
+    from unicodedata import normalize
+    from backend.tools.policy import CLAUSE_REF
+
     rows = []
     for task in tasks:
         matches = index.rank(task["query"], method=method, limit=5)
         ranks = [entry["clause"] for entry in matches]
-        rows.append({**task, "ranked": ranks, "score": score_ranking(ranks, task["relevant"]),
+        query_type = "explicit_reference" if CLAUSE_REF.search(normalize("NFKC", task["query"])) else "natural_language"
+        rows.append({**task, "query_type": query_type, "ranked": ranks, "score": score_ranking(ranks, task["relevant"]),
                      "evidence": [{"clause": entry["clause"], "retrieval": entry["retrieval"],
                                    "score": entry["score"]} for entry in matches]})
     positive = [row["score"] for row in rows if row["relevant"]]
@@ -38,6 +42,10 @@ def evaluate(index, tasks, method):
                for metric in ("recall@1", "recall@3", "recall@5", "mrr@5", "ndcg@5")}
     summary.update(positive_queries=len(positive), negative_queries=len(negative),
                    abstention_rate=mean(row["abstained"] for row in negative) if negative else None)
+    for kind in ("natural_language", "explicit_reference"):
+        group = [row["score"] for row in rows if not row["relevant"] and row["query_type"] == kind]
+        summary[kind + "_negative_queries"] = len(group)
+        summary[kind + "_abstention_rate"] = mean(row["abstained"] for row in group) if group else None
     return {"summary": summary, "rows": rows}
 
 

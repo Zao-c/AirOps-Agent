@@ -76,11 +76,11 @@ flowchart LR
 
 ### 3. RAG 检索消融（公开语料）
 
-执行 `python -m eval.run_rag_eval`，在相同历史条款语料及预先标注的试验问题上比较 FAISS（字符 TF-IDF 内积）、BM25、混合 RRF 的 Recall@1/3/5、MRR@5、nDCG@5 和无匹配查询的弃答率；只统计相关性检索，业务必需条款不计入召回。逐条排名和语料/任务哈希保存至 `artifacts/rag_eval/`。这些是词面检索试验指标，法律语义与原文一致性需要人工复核。
+执行 `python -m eval.run_rag_eval`，在相同历史条款语料及预先标注的试验问题上比较 FAISS（字符 TF-IDF 内积）、BM25、混合 RRF 的 Recall@1/3/5、MRR@5、nDCG@5 和无匹配查询的弃答率（分别报告自然语言与未知编号）；只统计相关性检索，业务必需条款不计入召回。逐条排名和语料/任务哈希保存至 `artifacts/rag_eval/`。这些是词面检索试验指标，法律语义与原文一致性需要人工复核。
 
 ### 4. Agent 专项任务评测（试验集）
 
-配置支持 Function Calling 的在线端点后执行 `python -m eval.run_agent_eval --online`。10 条人工设计任务与条款标签见 [任务集](eval/agent_tasks.json)，共享同一合成模型，对比确定性工作流与在线证据 Agent。报告保存实际工具选择、参数约束、预测不变性、条款召回、引用支持、任务成功率、耗时和 Token，以及逐条运行轨迹（默认 `artifacts/agent_eval/`）。此任务集是开发者构建的试验集，当前仓库不预填在线评测成绩。
+配置支持 Function Calling 的在线端点后执行 `python -m eval.run_agent_eval --online`。10 条人工设计任务与条款标签见 [任务集](eval/agent_tasks.json)，共享同一合成模型，对比确定性工作流与在线证据 Agent。报告保存实际工具选择、参数约束、预测不变性、条款召回、引用支持、严格工具协议成功率、双方证据覆盖及配对新增收益、耗时和 Token，以及逐条运行轨迹（默认 `artifacts/agent_eval/`）。此任务集是开发者构建的试验集，当前仓库不预填在线评测成绩。
 
 ---
 
