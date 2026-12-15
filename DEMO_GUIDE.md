@@ -30,3 +30,7 @@ powershell -ExecutionPolicy Bypass -File scripts/demo.ps1
 - [scripts/prepare_data.py](scripts/prepare_data.py) 将三份原表统一为小时面板，并扫描实测突增。
 - [backend/agent/graph.py](backend/agent/graph.py) 的 `AirOpsAgent.run` 串起体检、模型、反思、法规和 SQLite。
 - [backend/main.py](backend/main.py) 的 `create_app` 托管看板、预设接口与轨迹查询。
+
+## 工作台操作
+
+公开演示：`python -m backend.main --demo`。页面就绪后手动点击预设，或展开指定回放参数，使用返回的城市时间范围构造研判任务。右侧推理轨迹展示已完成节点、实际工具次数、耗时、Token 和在线证据调用状态；中部证据工作区提供模型版本、反思决策及可展开的法规摘要和来源。逐小时预测表格与曲线使用同一响应。通过 trace_id 恢复历史记录、导出 JSON 供复验。停止等待仅终止浏览器等待，服务端可能继续执行并保存轨迹；新请求或失败不会将上次结果标成新结果。旧截图对应前序看板。

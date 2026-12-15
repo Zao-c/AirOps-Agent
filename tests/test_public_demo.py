@@ -33,6 +33,8 @@ def test_demo_health_and_scenarios(demo_client):
     }
     assert health.json()["offline_mock"] is True
     assert health.json()["model_available_from"] == "2024-12-12T00:00:00"
+    assert set(health.json()["city_ranges"]) == {"郑州", "洛阳", "安阳", "开封"}
+    assert health.json()["city_ranges"]["郑州"] == {"min": "2024-12-12T00:00:00", "max": "2024-12-22T23:00:00"}
     response = demo_client.get("/api/models")
     assert response.status_code == 200
     models = {m["key"]: m for m in response.json()["models"]}

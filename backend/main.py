@@ -107,7 +107,11 @@ def create_app(offline_mock=None, *, demo_dir=None):
     @app.get("/api/health")
     def health():
         runtime = agent()
-        return {"status": "ok", "offline_mock": runtime.text.offline_mock,
+        ranges = {city: {"min": max(bounds["min"], runtime.tools.replay_available_from).isoformat(),
+                         "max": bounds["max"].isoformat()}
+                  for city, bounds in runtime.date_ranges.items()
+                  if bounds["max"] >= runtime.tools.replay_available_from}
+        return {"status": "ok", "offline_mock": runtime.text.offline_mock, "city_ranges": ranges,
                 "model_available_from": runtime.tools.replay_available_from.isoformat(),
                 "data_mode": "synthetic" if demo_dir is not None else "historical",
                 "standard_profile": {"data_year": 2024, "air_quality": HISTORICAL_AIR_QUALITY_STANDARD,

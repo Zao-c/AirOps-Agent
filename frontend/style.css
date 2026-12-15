@@ -251,3 +251,35 @@ pre { max-height: 210px; max-width: 100%; overflow: auto; margin: 3px 0 0; paddi
   .controls, .trace { grid-column: auto; grid-row: auto; }
   .scenarios { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Workbench controls and evidence: keep the existing visual language. */
+input, select { font: inherit; color: var(--text); width: 100%; min-width: 0; background: var(--inset);
+  border: 1px solid #344359; border-radius: 3px; min-height: 36px; padding: 6px 8px; }
+.task-parameters { margin-top: 10px; }
+.task-parameters label { margin: 8px 0 3px; font-size: 11px; color: var(--muted); }
+.hint { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+#request-note { margin-top: 8px; }
+.secondary { border: 1px solid #344c63; border-radius: 3px; background: var(--inset); color: var(--text);
+  width: 100%; min-height: 36px; margin-top: 7px; padding: 5px 9px; }
+.secondary:hover { border-color: var(--accent); }
+.secondary.compact { width: auto; margin: 0; white-space: nowrap; }
+#status { overflow-wrap: anywhere; }
+.result-identity { padding: 8px 15px; color: var(--muted); border-bottom: 1px solid var(--border); font-size: 11px; overflow-wrap: anywhere; }
+.trace-summary { padding: 9px 12px; display: flex; flex-wrap: wrap; gap: 5px 12px; color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--border); }
+.call-list { padding-left: 16px; margin: 7px 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.evidence-body { padding: 12px 15px; display: grid; gap: 12px; }
+.evidence-section { min-width: 0; border: 1px solid var(--border); background: var(--inset); padding: 11px; border-radius: 4px; }
+.evidence-section h3 { font-size: 13px; margin-bottom: 8px; }
+.evidence-grid { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); gap: 4px 10px; }
+.evidence-grid dt { color: var(--muted); font-size: 11px; }
+.evidence-grid dd { overflow-wrap: anywhere; font-size: 12px; }
+.evidence-card { padding: 7px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.evidence-card summary { color: var(--text); font-size: 12px; }
+.evidence-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; font: inherit; font-size: 12px; }
+.source-link { display: inline-block; color: var(--accent); padding: 5px 0; }
+.forecast-data { padding: 7px 15px; border-top: 1px solid var(--border); }
+.table-scroll { max-height: 260px; overflow: auto; }
+.table-scroll table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.table-scroll th, .table-scroll td { padding: 5px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.table-scroll th:first-child, .table-scroll td:first-child { text-align: left; }
+.table-scroll th { position: sticky; top: 0; background: var(--inset); color: var(--muted); }
