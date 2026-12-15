@@ -157,3 +157,48 @@ def test_all_pilot_tasks_run_against_real_synthetic_workflow(tmp_path):
         score = score_task(task, before, after, corpus)
         assert score["success"], (task["id"], score)
     assert set(invocations) == {task["id"] for task in tasks if task["status"] == "ok"}
+
+
+def test_paired_evidence_coverage_separates_protocol_from_incremental_value():
+    task, base, result = example()
+    score = score_task(task, base, result, CORPUS)
+    assert not score["baseline_evidence_covered"] and score["agent_evidence_covered"]
+    # Both arms already deliver the requested clause: another retrieval is protocol
+    # compliance rather than an incremental evidence benefit.
+    base["trace"][0]["tools"][0]["result"]["matches"].append({"clause": GOLD})
+    base["briefing"] += GOLD
+    score_both = score_task(task, base, result, CORPUS)
+    assert score_both["success"] and score_both["baseline_evidence_covered"] and score_both["agent_evidence_covered"]
+    no_extra = deepcopy(base)
+    no_extra["trace"].insert(0, {"node": "agent_evidence", "tools": []})
+    no_extra["agent_evidence"] = {"status": "completed", "turns": 1, "calls": []}
+    score_same = score_task(task, base, no_extra, CORPUS)
+    assert not score_same["success"] and score_same["agent_evidence_covered"]
+    rows = [{"score": s, "expected_status": "ok", "agent_ms": 2, "baseline_ms": 1, "agent_tokens": 10}
+            for s in (score, score_both, score_same)]
+    summary = summarize(rows)
+    assert summary["paired_evidence_outcomes"] == {
+        "both_covered": 2, "agent_only": 1, "baseline_only": 0, "neither_covered": 0}
+    assert summary["baseline_evidence_coverage"]["rate"] == 2 / 3
+    assert summary["agent_evidence_coverage"]["rate"] == 1
+    assert summary["in_scope_protocol_success"]["rate"] == 2 / 3
+
+
+def test_paired_timing_alternates_arm_order():
+    from eval.run_agent_eval import evaluate
+
+    task, base, result = example()
+    task = {**task, "id": "first", "query": "测试", "request": {}}
+    order = []
+
+    class Runner:
+        def __init__(self, name, output):
+            self.name, self.output = name, {**output, "tokens": 0}
+        def run(self, query, **request):
+            order.append(self.name)
+            return self.output
+
+    rows = evaluate([task, {**task, "id": "second"}], Runner("baseline", base), Runner("agent", result), CORPUS)
+    assert order == ["baseline", "agent", "agent", "baseline"]
+    assert rows[1]["execution_order"] == ["agent", "baseline"]
+    assert all(row["score"]["success"] for row in rows)

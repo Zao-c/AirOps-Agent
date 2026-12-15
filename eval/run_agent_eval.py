@@ -26,6 +26,26 @@ def offered(result):
             if call["name"] == POLICY for item in call["result"]["matches"]}
 
 
+def evidence_coverage(task, result, corpus):
+    """Score delivered evidence identically for either arm, regardless of tool path."""
+    refs = cited(result)
+    supported = refs & offered(result) & corpus
+    if result["status"] != "ok" or refs != supported:
+        return False
+    if not set(task["required_clauses"]) <= supported:
+        return False
+    if TRANSPORT not in task["required_tools"]:
+        return True
+    # The workbench displays either the supplemental or the reflection transport.
+    transport = (result.get("agent_evidence") or {}).get("transport") or result["reflection"].get("transport")
+    return transport is not None and any(
+        call["name"] == TRANSPORT and call["result"] == transport
+        and call["arguments"].get("city") == result["city"]
+        and call["arguments"].get("as_of") == result["timestamp"]
+        for node in result["trace"] for call in node["tools"]
+    )
+
+
 def score_task(task, baseline, result, corpus):
     """Task labels are authored from the request and policy corpus, not model outputs."""
     expected = set(task["required_tools"])
@@ -40,11 +60,14 @@ def score_task(task, baseline, result, corpus):
                     and "agent_evidence" not in result)
         return {"success": status_ok and guard_ok and grounding_ok, "status_ok": status_ok,
                 "guard_ok": guard_ok, "grounding_ok": grounding_ok}
+    # Evidence coverage is a paired outcome, separate from exact tool-set compliance.
+    coverage = {"baseline_evidence_covered": evidence_coverage(task, baseline, corpus),
+                "agent_evidence_covered": evidence_coverage(task, result, corpus)}
     # Each arm's report recall is independent of the other arm's status.
     baseline_gold = gold & cited(baseline) & offered(baseline) & corpus
     reported_gold = gold & supported
     if result["status"] != "ok":
-        return {"success": False, "status_ok": False, "grounding_ok": grounding_ok,
+        return {**coverage, "success": False, "status_ok": False, "grounding_ok": grounding_ok,
                 "required_tools": sorted(expected), "required_clauses": sorted(gold),
                 "citation_count": len(refs), "supported_citations": len(supported),
                 "baseline_reported_gold": sorted(baseline_gold),
@@ -94,7 +117,7 @@ def score_task(task, baseline, result, corpus):
     completed = evidence.get("status") == "completed"
     success = bool(status_ok and completed and selected == expected and not rejected and scope_ok and invariant
                    and transport_ok and grounding_ok and gold <= agent_gold and gold <= reported_gold)
-    return {"success": success, "status_ok": status_ok, "runtime_status": evidence.get("status"),
+    return {**coverage, "success": success, "status_ok": status_ok, "runtime_status": evidence.get("status"),
             "required_tools": sorted(expected), "selected_tools": sorted(selected),
             "tool_true_positive": len(selected & expected), "tool_selected": len(selected),
             "tool_required": len(expected), "rejected_requests": rejected,
@@ -113,8 +136,20 @@ def summarize(rows):
     scores = [row["score"] for row in rows]
     eligible = [row["score"] for row in rows if row["expected_status"] == "ok"]
     policy_tasks = [s for s in eligible if s.get("required_clauses")]
+    evidence_tasks = [s for s in eligible if s.get("required_tools")]
+    pairs = Counter(
+        (s["baseline_evidence_covered"], s["agent_evidence_covered"]) for s in evidence_tasks
+    )
+    eligible_rows = [row for row in rows if row["expected_status"] == "ok"]
     return {
         "task_success": ratio(sum(s["success"] for s in scores), len(scores)),
+        "in_scope_protocol_success": ratio(sum(s["success"] for s in eligible), len(eligible)),
+        "baseline_evidence_coverage": ratio(pairs[True, True] + pairs[True, False], len(evidence_tasks)),
+        "agent_evidence_coverage": ratio(pairs[True, True] + pairs[False, True], len(evidence_tasks)),
+        "paired_evidence_outcomes": {
+            "both_covered": pairs[True, True], "agent_only": pairs[False, True],
+            "baseline_only": pairs[True, False], "neither_covered": pairs[False, False],
+        },
         "guard_success": ratio(sum(s.get("guard_ok", False) and s["success"] for s in scores),
                                len(scores) - len(eligible)),
         "tool_selection_precision": ratio(sum(s.get("tool_true_positive", 0) for s in eligible),
@@ -136,19 +171,26 @@ def summarize(rows):
         "mean_agent_ms": mean(r["agent_ms"] for r in rows),
         "mean_baseline_ms": mean(r["baseline_ms"] for r in rows),
         "mean_agent_tokens": mean(r["agent_tokens"] for r in rows),
+        "in_scope_mean_agent_ms": mean(r["agent_ms"] for r in eligible_rows) if eligible_rows else None,
+        "in_scope_mean_baseline_ms": mean(r["baseline_ms"] for r in eligible_rows) if eligible_rows else None,
+        "in_scope_mean_agent_tokens": mean(r["agent_tokens"] for r in eligible_rows) if eligible_rows else None,
     }
 
 
 def evaluate(tasks, baseline, agent, corpus):
     rows = []
-    for task in tasks:
-        start = perf_counter()
-        before = baseline.run(task["query"], **task["request"])
-        baseline_ms = (perf_counter() - start) * 1000
-        start = perf_counter()
-        after = agent.run(task["query"], **task["request"])
-        agent_ms = (perf_counter() - start) * 1000
-        rows.append({"id": task["id"], "expected_status": task["status"],
+    for index, task in enumerate(tasks):
+        # Alternate first arm to reduce systematic warm-cache/order bias.
+        order = ("baseline", "agent") if index % 2 == 0 else ("agent", "baseline")
+        results, elapsed = {}, {}
+        for arm in order:
+            runner = baseline if arm == "baseline" else agent
+            start = perf_counter()
+            results[arm] = runner.run(task["query"], **task["request"])
+            elapsed[arm] = (perf_counter() - start) * 1000
+        before, after = results["baseline"], results["agent"]
+        baseline_ms, agent_ms = elapsed["baseline"], elapsed["agent"]
+        rows.append({"id": task["id"], "expected_status": task["status"], "execution_order": list(order),
                      "score": score_task(task, before, after, corpus),
                      "baseline_ms": round(baseline_ms, 3), "agent_ms": round(agent_ms, 3),
                      "agent_tokens": after["tokens"], "baseline": before, "agent": after})
@@ -167,24 +209,35 @@ def main():
 
     task_bytes = TASKS.read_bytes()
     tasks = json.loads(task_bytes)
-    corpus = {entry["clause"] for entry in policy_sections(ROOT / "data/policies")}
+    corpus_manifest = {entry["clause"]: entry["content_sha256"]
+                       for entry in policy_sections(ROOT / "data/policies")}
+    corpus = set(corpus_manifest)
     if not all(set(task["required_clauses"]) <= corpus for task in tasks):
         raise ValueError("Task labels refer to unknown clauses")
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         tools = build_demo(folder / "demo")
-        baseline = AirOpsAgent(offline_mock=True, tools=tools, events=[], trace_db=folder / "baseline.sqlite")
-        agent = AirOpsAgent(offline_mock=False, tools=tools, events=[], trace_db=folder / "agent.sqlite")
+        baseline = AirOpsAgent(offline_mock=True, tools=tools, events=[], trace_db=folder / "baseline.sqlite",
+                               calibration_mode="guarded", event_correction="candidate_only")
+        agent = AirOpsAgent(offline_mock=False, tools=tools, events=[], trace_db=folder / "agent.sqlite",
+                            calibration_mode="guarded", event_correction="candidate_only")
         # Warm up model loading so initialization is outside the paired timing.
         tools.check_ready()
+        model_versions = tools.describe_models()
         rows = evaluate(tasks, baseline, agent, corpus)
     now = datetime.now(timezone.utc)
     report = {"created_at": now.isoformat(), "data_mode": "synthetic", "model": agent.text.model,
               "task_set_sha256": hashlib.sha256(task_bytes).hexdigest(), "tasks": tasks,
+              "corpus_sha256": hashlib.sha256(json.dumps(corpus_manifest, sort_keys=True,
+                  ensure_ascii=False).encode("utf-8")).hexdigest(),
+              "model_versions": model_versions, "calibration_mode": "guarded", "event_correction": "candidate_only",
               "summary": summarize(rows), "rows": rows,
               "limitations": "Developer-authored pilot tasks; single run, no independent human adjudication. "
                              "Measures tool choice and clause-ID retrieval/support, not scientific forecasting accuracy "
-                             "or semantic legal correctness. Provider retries may add wall-clock time."}
+                             "or semantic legal correctness. Evidence coverage counts trace-supported requested clauses "
+                             "and transport responses (including an empty upstream result); it does not certify factual "
+                             "or causal correctness. Exact tool-set success is a separate protocol metric. "
+                             "Provider retries may add wall-clock time."}
     output = args.output or ROOT / "artifacts/agent_eval" / (now.strftime("%Y%m%dT%H%M%S%fZ") + ".json")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
