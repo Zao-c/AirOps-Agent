@@ -229,7 +229,11 @@ function appendMarkup(node, text, sources) {
     } else if (token.startsWith("[") && token.includes("§")) {
       const source = sources.get(token);
       const citation = element(source?.source ? "a" : "span", token.slice(1, -1), "citation");
-      citation.title = source?.title || token;
+      const ranks = source?.retrieval;
+      const labels = [source?.title || token, source?.match_type === "required" ? "业务必需条款" : "相关检索",
+        ranks?.faiss_rank ? "FAISS #" + ranks.faiss_rank : "", ranks?.bm25_rank ? "BM25 #" + ranks.bm25_rank : "",
+        source?.source_file ? source.source_file + ":" + source.source_line : ""].filter(Boolean);
+      citation.title = labels.join(" · ");
       if (source?.source) {
         citation.href = source.source;
         citation.target = "_blank";
@@ -259,14 +263,13 @@ function updateBriefing(result) {
       list.append(item);
     } else {
       list = null;
-      if (line.startsWith("### ") && sources.size) {
-        const badges = element("div", undefined, "clause-cards");
-        for (const clause of sources.keys()) appendMarkup(badges, clause, sources);
+      if (line === "### 预案与法规依据" || line === "### Agent 补充法规证据") {
         section = element("details", undefined, "policy-detail");
         section.append(element("summary", line.slice(4)));
-        container.append(badges, section);
+        container.append(section);
       } else if (line) {
         const heading = line.startsWith("#");
+        if (heading) section = container;
         const block = element(heading ? "h3" : "p");
         appendMarkup(block, line.replace(/^#+\s*/, ""), sources);
         section.append(block);

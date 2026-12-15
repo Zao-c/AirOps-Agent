@@ -5,6 +5,15 @@ from backend.standards import HISTORICAL_PM25_DAILY_LIMIT as THRESHOLD
 from .state import IntroductionGenerator, NodeResult, State, ToolInvoker
 
 
+def policy_line(item):
+    # Include the maintained summary, including table rows and conditions. A short
+    # excerpt alone may omit the rule that the user actually asked about.
+    body = item.get("summary") or item.get("text") or item.get("excerpt", "")
+    parts = [line.strip().removeprefix("- ") for line in body.splitlines()
+             if line.strip() and set(line.strip()) - set("|:- ")]
+    return f"- {item['title']}。{'；'.join(parts)} {item['clause']}"
+
+
 def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionGenerator) -> NodeResult:
     response = state["response"]
     values = (response["corrected"] or response["prediction"])["values"]
@@ -25,7 +34,7 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
         for start in range(0, len(values), 24)
     ]
     args = {
-        "query": f"{state['request']['query']} PM2.5 二级 24小时平均 AQI 预警 工业源 移动源 扬尘",
+        "query": state["request"]["query"],
         **({"peak": round(daily_peak, 2)} if daily_peak is not None else {}),
         "duration_hours": maximum,
         "daily_pm25": daily_pm25,
@@ -73,7 +82,7 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
     elif policies["warning_level"] is None:
         lines.append("当前仅提供 PM2.5 筛查，正式预警需全污染物 AQI。")
     for item in policies["matches"]:
-        lines.append(f"- {item['title']}。{item['excerpt']} {item['clause']}")
+        lines.append(policy_line(item))
     evidence = response.get("agent_evidence")
     if evidence:
         seen = {item["clause"] for item in policies["matches"]}
@@ -81,7 +90,7 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
         if supplemental:
             lines.extend(["", "### Agent 补充法规证据"])
             for item in supplemental:
-                lines.append(f"- {item['title']}。{item['excerpt'] or item['text']} {item['clause']}")
+                lines.append(policy_line(item))
             policies = {**policies, "supplemental_matches": supplemental}
         transport = evidence["transport"]
         if transport and transport["upstream"]:
@@ -92,5 +101,5 @@ def synthesize(state: State, invoke: ToolInvoker, *, introduction: IntroductionG
             lines.append("- 在线证据调用降级，基础模型与预案研判继续有效。")
     return {"response": {**response, "policies": policies, "briefing": "\n".join(lines)}}, {
         "warning_level": policies["warning_level"], "covered": policies["covered"],
-        "llm_mode": mode, "tokens": tokens,
+        "retrieval": policies.get("retrieval"), "llm_mode": mode, "tokens": tokens,
     }

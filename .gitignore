@@ -42,3 +42,5 @@ htmlcov/
 
 # Local Agent evaluation results (include per-task traces)
 artifacts/agent_eval/
+
+artifacts/rag_eval/

@@ -44,7 +44,7 @@ flowchart TD
 - 服务健康：`/health/live` 仅检查进程，`/health/ready` 检查模型加载及时间元信息；`/api/health` 保留原看板契约。
 - 数据处理：scripts/prepare_data.py，逐小时城市面板与源数据审计。
 - 特征和训练：backend/models/，按起报可用观测构造特征，按标签时刻划分训练和验证。未来提前量的天气特征采用起报时刻观测持久性输入；预测区间使用验证残差分桶后的 5%/95% 经验分位数。
-- 检索：backend/tools/policy.py，字符 TF-IDF、FAISS 内积、BM25 和条款锚点。
+- 检索：backend/tools/policy.py，字符 TF-IDF/FAISS 与 BM25 排名融合、精确编号查询、独立必需条款通道及可追溯证据摘要；`eval/run_rag_eval.py` 对三种检索配置进行消融。
 - 回测：eval/，受控故障与原始实测配对；年度事件目录采用完整面板事后筛选，事件分支结果按候选关联回放解释。历史报告中的漂移退化及候选事件局限均保留。
 - 演示：backend/demo.py，独立的合成数据、临时模型、离线模式，专用于体验和工程测试。
 
