@@ -14,6 +14,7 @@ import uvicorn
 from backend.agent.graph import AirOpsAgent
 from backend.agent.scenarios import ROOT, presets
 from backend.tools import FUNCTION_SCHEMAS
+from backend.models.replay import ModelMetadataError
 from backend.standards import HISTORICAL_AIR_QUALITY_STANDARD, HISTORICAL_AQI_STANDARD
 
 
@@ -53,6 +54,8 @@ def create_app(offline_mock=None, *, demo_dir=None):
             return AirOpsAgent(offline_mock=offline_mock)
         except FileNotFoundError as error:
             raise HTTPException(status_code=503, detail="请先运行数据预处理和模型训练。") from error
+        except ModelMetadataError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
 
     @app.get("/", include_in_schema=False)
     def index():
@@ -60,7 +63,9 @@ def create_app(offline_mock=None, *, demo_dir=None):
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "offline_mock": agent().text.offline_mock,
+        runtime = agent()
+        return {"status": "ok", "offline_mock": runtime.text.offline_mock,
+                "model_available_from": runtime.tools.replay_available_from.isoformat(),
                 "data_mode": "synthetic" if demo_dir is not None else "historical",
                 "standard_profile": {"data_year": 2024, "air_quality": HISTORICAL_AIR_QUALITY_STANDARD,
                                      "aqi": HISTORICAL_AQI_STANDARD}}
@@ -90,6 +95,8 @@ def create_app(offline_mock=None, *, demo_dir=None):
             return {**result, "data_mode": "synthetic" if demo_dir is not None else "historical"}
         except FileNotFoundError as error:
             raise HTTPException(status_code=503, detail="未找到训练好的模型，请先运行模型训练。") from error
+        except ModelMetadataError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
 
     @app.get("/api/traces/{trace_id}")
     def get_trace(trace_id: str):

@@ -8,7 +8,7 @@ from backend.tools import FUNCTION_SCHEMAS, calibrate_online_drift
 
 
 @pytest.mark.parametrize("fault,expected", [(None, "standard"), ("high_missing", "robust"),
-                                            ("sensor_fault", "sensor_clean")])
+                                            ("sensor_fault", "sensor_cleaned")])
 def test_health_routes_on_observations(air_tools, fault, expected):
     city, stamp = "郑州", "2024-12-16T08:00:00"
     overrides = inject_fault(air_tools.frame, city, stamp, fault) if fault else []

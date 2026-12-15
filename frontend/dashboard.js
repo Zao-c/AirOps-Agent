@@ -366,6 +366,9 @@ async function initialize() {
   try {
     const [scenarios, health] = await Promise.all([request("/api/scenarios"), request("/api/health")]);
     const synthetic = health.data_mode === "synthetic";
+    if (health.model_available_from) {
+      find("replay-range").textContent = `最早起报：${formatTime(health.model_available_from)}（北京时间）`;
+    }
     find("data-mode").textContent = synthetic ? "合成数据演示 · 非真实观测" : "2024 年历史回放 / 18 城";
     setText("service-status", synthetic ? "合成演示" : health.offline_mock ? "离线回放" : "服务在线", "good");
     for (const scenario of scenarios) {

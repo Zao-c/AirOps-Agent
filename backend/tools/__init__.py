@@ -8,9 +8,11 @@ from jsonschema import Draft202012Validator
 
 from backend.models.features import ARTIFACTS, DATA_PATH, ROOT, FeatureStore
 from backend.models.training import LEAD_CEILINGS, MODEL_FILES, clipped_prediction
+from backend.models.replay import ModelMetadataError, replay_available_from
 
 from .policy import PolicyIndex
 from .schemas import FUNCTION_SCHEMAS
+from .routes import MISSING_RATE_THRESHOLD, Route
 
 
 VALIDATORS = {entry["function"]["name"]: Draft202012Validator(entry["function"]["parameters"])
@@ -49,7 +51,11 @@ class AirQualityTools:
         self.frame = self.store.frame
         self.artifacts_dir = Path(artifacts_dir)
         metadata = self.artifacts_dir / "training_summary.json"
-        self.metadata = json.loads(metadata.read_text(encoding="utf-8")) if metadata.is_file() else {}
+        try:
+            self.metadata = json.loads(metadata.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise ModelMetadataError("模型时间元信息缺失或无效，请重新训练模型。") from error
+        self.replay_available_from = replay_available_from(self.metadata)
         self.policy = PolicyIndex(policy_dir)
 
     def execute(self, name, arguments):
@@ -59,7 +65,10 @@ class AirQualityTools:
     @lru_cache(maxsize=2)
     def _model(self, key):
         with (self.artifacts_dir / MODEL_FILES[key]).open("rb") as stream:
-            return pickle.load(stream)
+            trained = pickle.load(stream)
+        if replay_available_from(trained) != self.replay_available_from:
+            raise ModelMetadataError("模型与训练摘要的时间边界不一致，请重新训练模型。")
+        return trained
 
     def _observation_context(self, city, as_of, observations):
         issue = self.store.time_index(as_of)
@@ -110,7 +119,7 @@ class AirQualityTools:
         if frozen:
             reasons.append("目标站读数连续至少 6 小时完全相同，期间邻城有变化")
         flagged.update(frozen)
-        if missing > 0.30:
+        if missing > MISSING_RATE_THRESHOLD:
             reasons.append("目标站或最近五城的 24 小时缺失率超过 30%")
         if not reasons:
             reasons.append("未检出明显传感器异常，近期观测缺失率未超过 30%")
@@ -118,12 +127,15 @@ class AirQualityTools:
             "missing_rate": round(missing, 6), "target_missing_rate": round(target_missing, 6),
             "neighbor_missing_rate": round(nearby_missing, 6),
             "faulty_timestamps": [self.store.times[start + at].isoformat() for at in sorted(flagged)],
-            "sensor_fault": bool(flagged), "route": "sensor_clean" if flagged else "robust" if missing > 0.30 else "standard",
+            "sensor_fault": bool(flagged), "route": (Route.SENSOR_CLEANED if flagged else
+                      Route.ROBUST if missing > MISSING_RATE_THRESHOLD else Route.STANDARD).value,
             "window_hours": len(series), "neighbor_cities": [self.store.cities[peer] for peer in peers],
             "reasons": reasons,
         }
 
     def _predict(self, model, city, as_of, horizon=48, observations=None, faulty_timestamps=None):
+        if self.store.times[self.store.time_index(as_of)] < self.replay_available_from:
+            raise ValueError(f"起报时刻须晚于或等于模型可回放边界 {self.replay_available_from}。")
         issue, index, pm25 = self._observation_context(city, as_of, observations)
         if faulty_timestamps:
             if pm25 is self.store.pm25:

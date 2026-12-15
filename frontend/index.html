@@ -37,7 +37,8 @@
         <div id="scenarios" class="scenarios" aria-label="预设回放"></div>
         <form id="query-form">
           <label for="query">自由研判</label>
-          <textarea id="query" maxlength="1000" required placeholder="预测洛阳 2024-12-20 08:00 未来 24 小时 PM2.5"></textarea>
+          <p id="replay-range" class="chart-note" aria-live="polite"></p>
+          <textarea id="query" aria-describedby="replay-range" maxlength="1000" required placeholder="预测洛阳 2024-12-20 08:00 未来 24 小时 PM2.5"></textarea>
           <button type="submit" class="submit">运行研判 <span aria-hidden="true">→</span></button>
         </form>
       </aside>

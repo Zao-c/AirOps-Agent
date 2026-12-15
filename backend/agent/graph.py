@@ -16,6 +16,8 @@ import pandas as pd
 from backend.agent.llm import TextGenerator, settings
 from backend.agent.scenarios import FAULTS, ROOT, inject_fault, load_events
 from backend.tools import AirQualityTools
+from backend.tools.routes import Route
+from backend.models.features import local_hour
 from backend.standards import HISTORICAL_PM25_DAILY_LIMIT
 
 
@@ -194,14 +196,15 @@ class AirOpsAgent:
         timestamp = request.get("timestamp")
         match = DATE_PATTERN.search(query)
         try:
-            if timestamp:
-                parsed = pd.Timestamp(timestamp)
-            elif match:
+            text_time = None
+            if match:
                 year, month, day, hour, minute = (int(part or 0) for part in match.groups())
-                parsed = pd.Timestamp(year=year, month=month, day=day, hour=hour, minute=minute)
-            else:
-                parsed = date_range["max"]
-        except (TypeError, ValueError):
+                text_time = pd.Timestamp(year=year, month=month, day=day, hour=hour, minute=minute)
+            parsed = pd.Timestamp(timestamp) if timestamp else (text_time if match else date_range["max"])
+            if timestamp and text_time is not None and not pd.isna(parsed):
+                if local_hour(parsed) != local_hour(text_time):
+                    return stop("clarify", "结构化起报时刻与文本日期存在冲突，请统一后重试。")
+        except (TypeError, ValueError, OverflowError):
             return stop("clarify", "无法解析时刻。请提供有效的上海时区日期与小时，例如 2024-12-16 08:00。")
         if pd.isna(parsed):
             return stop("clarify", "请提供有效的预测起报时刻。")
@@ -210,10 +213,16 @@ class AirOpsAgent:
         parsed = parsed.floor("h")
         if not date_range["min"] <= parsed <= date_range["max"]:
             return stop("refused", f"{city}的观测范围为 {date_range['min']} 至 {date_range['max']}。")
+        available_from = self.tools.replay_available_from
+        if parsed < available_from:
+            return stop("refused", f"当前模型最早可回放起报时刻为 {available_from}（北京时间），此前数据用于训练或区间校准。")
         horizon_match = HORIZON_PATTERN.search(query)
+        text_hours = int(horizon_match.group(1)) if horizon_match else 48 if "两天" in query else None
         hours = request.get("hours")
+        if hours is not None and text_hours is not None and hours != text_hours:
+            return stop("clarify", "结构化预测时长与文本时长存在冲突，请统一后重试。")
         if hours is None:
-            hours = int(horizon_match.group(1)) if horizon_match else 48 if "两天" in query else 24
+            hours = text_hours if text_hours is not None else 24
         if hours not in (24, 48):
             return stop("clarify", "请选择未来 24 小时或 48 小时逐小时预测。")
         fault = request.get("fault")
@@ -226,12 +235,13 @@ class AirOpsAgent:
         response = {
             "status": "ok", "city": city, "timestamp": parsed.isoformat(), "hours": hours,
             "fault": fault, "threshold": THRESHOLD, "history": None, "prediction": None,
-            "corrected": None,
+            "corrected": None, "model_available_from": available_from.isoformat(),
         }
         return {"response": response, "observations": observations}, {
             "city": city, "timestamp": parsed.isoformat(), "hours": hours,
             "fault": fault, "override_count": len(observations),
             "timestamp_defaulted": not timestamp and match is None,
+            "model_available_from": available_from.isoformat(),
         }
 
     def _route(self, state, invoke):
@@ -240,24 +250,22 @@ class AirOpsAgent:
         if state["observations"]:
             args["observations"] = state["observations"]
         health = invoke("inspect_data_health", **args)
-        if health["sensor_fault"]:
-            route = "sensor_cleaned"
+        route = Route(health["route"])
+        if route == Route.SENSOR_CLEANED:
             args["faulty_timestamps"] = health["faulty_timestamps"]
-        else:
-            route = "robust" if health["missing_rate"] > 0.30 else "standard"
-        name = "predict_standard_model" if route == "standard" else "predict_missing_robust_model"
+        name = "predict_standard_model" if route == Route.STANDARD else "predict_missing_robust_model"
         prediction = invoke(name, **args, horizon=response["hours"])
         history = self.tools.get_history(
             response["city"], response["timestamp"], hours=72, observations=state["observations"],
         )
         response = {
-            **response, "health": health, "route": route, "history": chart_series(history),
+            **response, "health": health, "route": route.value, "history": chart_series(history),
             "prediction": chart_series(prediction["forecast"]),
         }
         return {
             "response": response, "raw_forecast": prediction["forecast"],
             "residuals": prediction["residuals"], "long_residuals": prediction["long_residuals"],
-        }, {"route": route, "reason": health["reasons"]}
+        }, {"route": route.value, "reason": health["reasons"]}
 
     def _reflect(self, state, invoke):
         response = state["response"]

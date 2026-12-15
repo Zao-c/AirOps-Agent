@@ -32,6 +32,7 @@ def test_demo_health_and_scenarios(demo_client):
         "aqi": "HJ 633-2012",
     }
     assert health.json()["offline_mock"] is True
+    assert health.json()["model_available_from"] == "2024-12-12T00:00:00"
     tools = demo_client.get("/api/tools").json()
     policy = next(item["function"] for item in tools if item["function"]["name"] == "search_emergency_plan")
     properties = policy["parameters"]["properties"]
@@ -54,7 +55,8 @@ def test_demo_prediction_and_trace(demo_client, scenario, route, hours):
     result = response.json()
     assert result["status"] == "ok"
     assert result["data_mode"] == "synthetic"
-    assert result["route"] == route
+    assert result["route"] == result["health"]["route"] == route
+    assert result["model_available_from"] == "2024-12-12T00:00:00"
     assert len(result["prediction"]["values"]) == hours
     assert result["policies"]["matches"]
     assert result["policies"]["warning_level"] is None
@@ -121,6 +123,10 @@ def test_henan_warning_thresholds(daily_aqi, expected):
 
 def test_synthetic_external_event_candidate_path(tmp_path):
     tools = build_demo(tmp_path / "event-demo")
+    with pytest.raises(ValueError, match="可回放边界"):
+        tools.execute("predict_standard_model", {
+            "city": "郑州", "as_of": "2024-12-11T23:00:00", "horizon": 24,
+        })
     stamp = "2024-12-16T08:00:00"
     event = {
         "id": "synthetic-event-candidate",
@@ -224,3 +230,38 @@ def test_historical_standard_profile_is_explicit():
     assert HISTORICAL_PM25_DAILY_LIMIT == 75
     assert HISTORICAL_PM25_IAQI_CONCENTRATIONS == (0, 35, 75, 115, 150, 250, 350, 500)
     assert HISTORICAL_PM25_IAQI_VALUES == (0, 50, 100, 150, 200, 300, 400, 500)
+
+
+@pytest.mark.parametrize("payload,status", [
+    ({"query": "预测郑州 2024-12-11 23:00 未来24小时 PM2.5"}, "refused"),
+    ({"query": "预测郑州 2024-12-12 00:00 未来24小时 PM2.5"}, "ok"),
+    ({"query": "预测郑州 2024-12-16 08:00 未来24小时 PM2.5",
+      "timestamp": "2024-12-17T08:00:00"}, "clarify"),
+    ({"query": "预测郑州 2024-12-16 08:00 未来24小时 PM2.5",
+      "timestamp": "2024-12-16T00:00:00Z", "hours": 24}, "ok"),
+    ({"query": "预测郑州未来24小时 PM2.5", "hours": 48}, "clarify"),
+    ({"query": "预测郑州未来两天 PM2.5", "hours": 24}, "clarify"),
+    ({"query": "预测郑州 2024-12-16 08:00 未来0小时 PM2.5"}, "clarify"),
+])
+def test_replay_boundary_and_request_conflicts(demo_client, payload, status):
+    response = demo_client.post("/api/analyze", json=payload)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == status
+    if status != "ok":
+        assert [node["node"] for node in result["trace"]] == ["intent"]
+        assert result["trace"][0]["tools"] == []
+    assert demo_client.get(f"/api/traces/{result['trace_id']}").json() == result
+
+
+def test_model_replay_metadata():
+    from backend.models.replay import ModelMetadataError, replay_available_from
+
+    valid = {"validation_start": "2024-11-01T00:00:00",
+             "testing_start": "2024-12-01T00:00:00"}
+    assert replay_available_from(valid).isoformat() == "2024-12-01T00:00:00"
+    for invalid in ({}, {"validation_start": "NaT", "testing_start": valid["testing_start"]},
+                    {**valid, "testing_start": "2024-10-01"},
+                    {**valid, "testing_start": "2024-12-01T00:30:00"}):
+        with pytest.raises(ModelMetadataError):
+            replay_available_from(invalid)
