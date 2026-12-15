@@ -120,6 +120,12 @@ def test_workbench_real_replay_trace_and_request_lifecycle(server):
         expect(page.locator("#timeline > li")).to_have_count(1)
         expect(page.locator("#forecast-data")).to_be_hidden()
         page.set_viewport_size({"width": 390, "height": 844})
+        # ResizeObserver updates the chart asynchronously after a viewport change.
+        page.wait_for_function("document.documentElement.scrollWidth <= window.innerWidth + 1", timeout=5000)
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+        standard.click()
+        expect(page.locator("#status")).to_have_text("研判完成", timeout=60000)
+        page.wait_for_function("document.documentElement.scrollWidth <= window.innerWidth + 1", timeout=5000)
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
         assert errors == []
         browser.close()
