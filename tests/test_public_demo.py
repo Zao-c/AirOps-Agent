@@ -393,3 +393,26 @@ def test_agent_evidence_uses_real_tools_and_keeps_forecast_unchanged(tmp_path):
     assert "987654" not in result["briefing"]
     assert all(m["clause"] in result["briefing"] for m in result["policies"].get("supplemental_matches", []))
     assert agent.get_trace(result["trace_id"]) == result
+
+
+def test_request_and_analysis_logs_use_metadata_not_payload(demo_client, caplog):
+    import logging
+    from uuid import UUID
+
+    marker = "private-query-marker-3821"
+    with caplog.at_level(logging.INFO, logger="airops"):
+        response = demo_client.post("/api/analyze", json={
+            "query": "预测郑州未来24小时 PM2.5 " + marker,
+            "timestamp": "2024-12-16T08:00:00"})
+        assert response.status_code == 200
+        request_id = response.headers["X-Request-ID"]
+        assert str(UUID(request_id)) == request_id
+        trace_id = response.json()["trace_id"]
+        restored = demo_client.get("/api/traces/" + trace_id)
+        assert restored.status_code == 200
+        assert restored.headers["X-Request-ID"] != request_id
+    messages = [record.getMessage() for record in caplog.records if record.name.startswith("airops.")]
+    assert any("http request_id=" + request_id in line and "route=/api/analyze status=200" in line for line in messages)
+    assert any("route=/api/traces/{trace_id} status=200" in line for line in messages)
+    assert any("analysis trace_id=" + trace_id in line and "status=ok" in line for line in messages)
+    assert all(marker not in line for line in messages)

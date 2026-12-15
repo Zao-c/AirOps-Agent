@@ -1,5 +1,8 @@
 """Run the replay API and dashboard from the same process."""
 import argparse
+import logging
+from time import perf_counter
+from uuid import uuid4
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +25,7 @@ from backend.models.replay import ModelMetadataError
 from backend.standards import HISTORICAL_AIR_QUALITY_STANDARD, HISTORICAL_AQI_STANDARD
 
 
+logger = logging.getLogger("airops.api")
 FRONTEND = ROOT / "frontend"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
@@ -46,6 +50,21 @@ def create_app(offline_mock=None, *, demo_dir=None):
     app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
     initialization_lock = Lock()
+
+    @app.middleware("http")
+    async def request_observation(request: Request, call_next):
+        request_id = str(uuid4())
+        started = perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            response.headers["X-Request-ID"] = request_id
+            return response
+        finally:
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            logger.info("http request_id=%s method=%s route=%s status=%d duration_ms=%.1f",
+                        request_id, request.method, route, status, (perf_counter() - started) * 1000)
 
     @app.exception_handler(APIError)
     async def api_error(_request: Request, error: APIError):
@@ -168,6 +187,7 @@ app = create_app()
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = argparse.ArgumentParser(description="启动河南空气质量研判看板")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)

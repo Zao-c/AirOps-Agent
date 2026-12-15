@@ -100,7 +100,7 @@ python3.11 -m venv .venv
 # Activate the environment:
 # Windows: .\.venv\Scripts\Activate.ps1
 # Linux/macOS: source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 
 python -m pytest -q tests/test_public_demo.py
 python -m backend.main --demo
@@ -111,6 +111,8 @@ python -m backend.main --demo
 模型清单：`GET /api/models` 展示实际加载的常规/鲁棒模型家族、版本哈希、回放边界、提前量能力与区间水平；研判轨迹记录所用模型。新训练默认输出 LightGBM 原生文本模型及版本化 `training_summary.json`，加载时校验 SHA-256、特征顺序、区间分桶与回放边界。可信旧 pickle 仍可读取，建议重新训练迁移。详见 [模型接入说明](docs/MODEL_INTEGRATION.md)。
 
 工作台：预设按需运行，支持自由文本加可选结构化城市/时刻/时长/故障参数；使用 API 返回的城市回放范围。真实模型、反思决策、输送线索与法规来源可展开查看，预测数据支持表格浏览，按 trace_id 恢复历史记录或导出 JSON。等待中的页面明确标注旧结果；停止等待或 180 秒超时仅取消客户端请求，服务端可能继续执行。导出文件含完整研判和工具数据，请按权限保管。
+
+容器与运行环境：见 [交付说明](docs/DEPLOYMENT.md)。Python 3.11 依赖版本约束来自通过 Python 测试的 Linux/Windows CI 安装记录；开发依赖独立，完整测试及容器验证进入 CI。
 
 服务探针：`GET /health/live` 检查进程；`GET /health/ready` 检查模型加载及时间元信息（首次调用会初始化运行时）。已知 HTTP 错误在原 `detail` 之外提供稳定的 `code` 字段。`AIROPS_LLM_TIMEOUT_SECONDS`（默认 45）和 `AIROPS_LLM_MAX_RETRIES`（默认 2）配置在线模型请求预算，详见 `.env.example`。
 

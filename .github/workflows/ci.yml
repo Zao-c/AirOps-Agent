@@ -25,20 +25,22 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            constraints.txt
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements-dev.txt
       - name: Check dependency consistency
         run: python -m pip check
       - name: Smoke-test native data and vector libraries
         run: python -c "import numpy, pandas, pyarrow, faiss, lightgbm; print('numpy', numpy.__version__, '| pandas', pandas.__version__, '| pyarrow', pyarrow.__version__, '| faiss', faiss.__version__, '| lightgbm', lightgbm.__version__)"
-      - name: Public smoke tests and synthetic end-to-end tests
-        run: python -m pytest -q tests/test_public_demo.py tests/test_openmeteo_cache.py tests/test_tools.py::test_calibration_scores_before_update tests/test_agent_services.py tests/test_calibration.py tests/test_agent_evidence.py tests/test_agent_eval.py tests/test_tools.py::test_tool_registration_and_schema tests/test_policy_retrieval.py tests/test_model_registry.py
       - name: Full test discovery (historical fixtures skip when unavailable)
         run: python -m pytest -q -rs
       - name: Install browser test dependencies
         if: matrix.os == 'ubuntu-24.04'
         run: |
-          python -m pip install playwright==1.57.0
+          python -m pip install -c constraints.txt playwright
           python -m playwright install --with-deps chromium
       - name: Browser workbench integration
         if: matrix.os == 'ubuntu-24.04'
@@ -49,6 +51,30 @@ jobs:
       - name: Targeted calibration mutation checks
         if: matrix.os == 'ubuntu-24.04'
         run: python -m eval.check_calibration_mutations
+      - name: Save public retrieval evaluation
+        if: matrix.os == 'ubuntu-24.04'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rag-evaluation
+          path: artifacts/rag_eval/*.json
+          retention-days: 14
+  container-smoke:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build runtime image
+        run: docker build -t airops-ci .
+      - name: Run synthetic service inside container
+        run: |
+          docker run -d --name airops-ci --network host airops-ci
+          trap 'docker logs airops-ci; docker rm -f airops-ci' EXIT
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:8000/health/live
+          curl --fail --max-time 120 http://127.0.0.1:8000/health/ready
+          curl --fail --max-time 120 -X POST http://127.0.0.1:8000/api/scenarios/standard > /tmp/airops-result.json
+          python -c "import json; r=json.load(open('/tmp/airops-result.json')); assert r['status']=='ok' and r['data_mode']=='synthetic' and len(r['prediction']['values'])==48 and r['forecast_model']['family']=='LightGBM'"
+          docker exec airops-ci python -c "import os; assert os.getuid() != 0"
   secret-scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -75,4 +101,4 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install pip-audit
-      - run: python -m pip_audit -r requirements.txt
+      - run: python -m pip_audit -r requirements-dev.txt

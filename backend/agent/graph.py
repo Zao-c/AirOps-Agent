@@ -1,5 +1,6 @@
 """Compose the deterministic workflow and optional Function Calling evidence node."""
 from functools import partial
+import logging
 from time import perf_counter
 from uuid import uuid4
 
@@ -21,6 +22,9 @@ from .routing import route_prediction
 # Preserve public imports used by evaluation scripts and existing integrations.
 from .series import chart_series
 from .state import ForecastPoint, Observation, ResidualPoint, State, WorkflowRequest
+
+
+logger = logging.getLogger("airops.agent")
 
 
 def route_next(state):
@@ -91,6 +95,10 @@ class AirOpsAgent:
             "duration_ms": round((perf_counter() - start) * 1000, 3),
         }
         self.trace_repository.save(result)
+        logger.info("analysis trace_id=%s status=%s route=%s model=%s tokens=%d duration_ms=%.1f",
+                    result["trace_id"], result["status"], result.get("route", "-"),
+                    (result.get("forecast_model") or {}).get("version", "-"),
+                    result["tokens"], result["duration_ms"])
         return result
 
     def get_trace(self, trace_id):
