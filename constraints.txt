@@ -24,7 +24,7 @@ jiter==0.19.0
 joblib==1.6.0
 jsonpatch==1.49
 jsonpointer==3.12
-jsonschema==4.24.0
+jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 langchain-core==1.9.5
 langchain-protocol==0.0.22
