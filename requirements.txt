@@ -1,6 +1,6 @@
 -c constraints.txt
 fastapi>=0.128.0,<1
-uvicorn>=0.34.2,<1
+uvicorn>=0.58.0,<1
 langgraph>=1.2.25,<2
 langchain-core>=1.9.4,<2
 langgraph-checkpoint>=4.3.2,<5
