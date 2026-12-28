@@ -1,0 +1,83 @@
+:root{--base:#08121e;--panel:#101f30;--inset:#0c1929;--text:#e6eff8;--muted:#acc0d4;--border:#26394c;--accent:#68e0db;scroll-padding-top:20px}
+body{font-size:14px}
+.masthead {background:#0d1b2b;min-height:76px}
+.mast-meta a,#intro a,.jump a{color:var(--accent);text-decoration:none}
+.mast-meta a {border:1px solid #3d727e;background:#163342;padding:9px 14px;border-radius:8px;font-weight:600}
+.mast-meta a:hover,#quick-start:hover{filter:brightness(1.15)}
+main{max-width:1720px;padding:0 clamp(14px,2.4vw,42px) 35px}
+.jump{display:flex;align-items:center;gap:8px;overflow:auto;padding:12px 0 15px}
+.jump a{color:var(--muted);padding:9px 12px;white-space:nowrap;font-weight:600;border-radius:7px}
+.jump a:hover,.jump a:focus-visible{background:#183047;color:var(--accent)}
+.panel,.situation{border-radius:14px;overflow:hidden}
+.situation{margin-bottom:18px}
+.situation:before{display:none}
+.panel-head{padding:16px 19px}
+.panel-head h2{font-size:16px}
+.scenarios {padding:14px;gap:9px}
+.scenario {border-radius:9px;padding:13px 12px;column-gap:10px;min-height:65px}
+.scenario strong {font-size:14px}
+.scenario span,.chart-legend,.chart-note,.kpis .metric-note,.hint{font-size:12px}
+.controls form{margin-inline:16px}
+.controls button,.controls input,.controls textarea{border-radius:8px}
+.controls .submit{min-height:43px}
+.chart-area {position:relative}
+#intro{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:16px;background:radial-gradient(ellipse at 50% 95%,#17505173,transparent 76%),var(--panel)}
+#intro svg {width:130px;color:var(--accent);margin-bottom:20px}
+#intro h2{font-size:23px}
+#intro p{color:var(--muted);margin:9px 0 22px}
+#intro>div{display:flex;gap:20px;align-items:center;justify-content:center;flex-wrap:wrap}
+#quick-start{background:var(--accent);color:#08353a;border:0;padding:12px 18px;font-weight:700;border-radius:9px}
+body:not(.has-result) :is(.evidence-panel,.briefing,.trace,#chart-note,.jump a:nth-child(n+3)){display:none}
+body:not(.has-result) #chart {height:430px}
+@media(min-width:721px){
+ .workspace {display:grid;grid-template-columns:clamp(260px,22vw,330px) minmax(0,1fr);gap:18px}
+ .controls {grid-row:1/span 2}
+ .trace {grid-column:2}
+ .main-panel {gap:18px}
+ #chart{height:clamp(340px,43vh,520px)}
+}
+@media(max-width:720px){
+ .masthead{padding:14px;align-items:flex-start}
+ .mast-meta{gap:9px}
+ .mast-meta a{font-size:13px}
+ .jump{gap:0;padding:6px 0 10px;flex-wrap:wrap}
+ .jump a{font-size:13px;padding-inline:6px;flex:1;text-align:center}
+ .scenario{padding:10px;min-height:64px}
+ .scenario span{font-size:11px}
+ .scenarios{padding:10px;gap:7px}
+ .scenario::after{display:none}
+ .scenario{grid-template-columns:7px minmax(0,1fr)}
+ #intro h2{font-size:19px}
+ body:not(.has-result) .main-panel{grid-row:1}
+ body:not(.has-result) #chart{height:285px}
+ .has-result .controls{grid-row:3}
+ .has-result .main-panel{grid-row:1}
+ .has-result .trace{grid-row:2}
+ .panel-head{padding:12px}
+ .kpis .metric-note{font-size:11px}
+}
+@media(max-width:410px){#intro svg{width:72px;margin-bottom:8px}#intro>div{gap:10px}#intro p{margin:7px 0 12px}}
+.panel,.situation,.controls button,#quick-start {border-radius:6px}
+body:not(.has-result) .jump,body:not(.has-result) .forecast>.panel-head {display:none}
+body:not(.has-result) .workspace {margin:36px auto;max-width:1120px;grid-template-columns:minmax(260px,36%) minmax(0,1fr);gap:14px 38px}
+body:not(.has-result) :is(.controls,.main-panel,.forecast,.chart-area) {display:contents}
+body:not(.has-result) .controls .panel-head {grid-area:1/1;border:none;padding:0;align-self:end}
+body:not(.has-result) #scenarios {grid-area:2/1/4/2;padding:0;gap:0}
+body:not(.has-result) .scenario {border:none;border-bottom:1px solid var(--border);border-radius:0;background:none;padding:17px 6px}
+body:not(.has-result) .scenario:hover {background:var(--panel)}
+body:not(.has-result) #chart {height:0;position:absolute;visibility:hidden}
+body:not(.has-result) #intro {grid-area:1/2;position:static;background:none;text-align:left;align-items:start;padding:0;gap:8px}
+body:not(.has-result) #intro p {margin:0 0 6px}
+body:not(.has-result) #intro a {display:none}
+body:not(.has-result) #query-form,body:not(.has-result) #trace-form {margin:0;background:var(--panel);padding:20px;border:1px solid var(--border);border-radius:6px;min-width:0}
+body:not(.has-result) #query-form {grid-area:2/2}
+body:not(.has-result) #trace-form {grid-area:3/2}
+body:not(.has-result) #query {min-height:98px;font-size:16px}
+@media(max-width:720px){
+ body:not(.has-result) .workspace {margin:20px 0;grid-template-columns:minmax(0,1fr)}
+ body:not(.has-result) #intro {grid-area:1/1}
+ body:not(.has-result) #query-form {grid-area:2/1;padding:14px}
+ body:not(.has-result) .controls .panel-head {grid-area:3/1}
+ body:not(.has-result) #scenarios {grid-area:4/1}
+ body:not(.has-result) #trace-form {grid-area:5/1}
+}

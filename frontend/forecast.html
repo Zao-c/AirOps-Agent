@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型对比与突升预警 · AirOps</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/forecast.css">
+<link rel="stylesheet" href="/static/lab-layout.css">
+<link rel="stylesheet" href="/static/review.css">
+<script defer src="/static/vendor/dist/echarts.min.js"></script>
+<script defer src="/static/forecast.js"></script>
+</head>
+<body>
+<header class="masthead">
+<div class="station"><span class="station-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+<div><p class="station-name">AirOps</p><h1>模型对比与突升预警</h1></div></div>
+<div class="mast-meta"><span>河南 17 城 · 2024 历史回放</span><a href="/">返回研判台</a></div>
+</header>
+<main class="lab">
+<button id="settings" aria-controls="config" aria-expanded="false">调整参数</button>
+<form id="config">
+<label>城市<select id="location"></select></label>
+<label>起报日期<input type="date" id="date" required min="2024-01-04" max="2024-12-31" value="2024-02-09"></label>
+<label>预测范围<select id="span"><option value="24">24 小时</option><option value="168">7 天</option></select></label>
+<fieldset><legend>对比模型 · 可多选</legend>
+<label><input type="checkbox" name="model" value="LightGBM" checked>LightGBM</label>
+<label><input type="checkbox" name="model" value="ST-NHA" checked>ST-NHA</label>
+<label><input type="checkbox" name="model" value="Blend" checked>分时段组合</label>
+</fieldset>
+<button type="submit" id="run">运行预测</button>
+</form>
+<div class="presets">案例回放 <button id="hit">安阳 · 预警命中</button><button id="miss">洛阳 · 突升漏报</button><button id="peak-case">濮阳 · 夜间峰值</button></div>
+<p id="feedback" role="status"></p>
+<div id="views" role="group" aria-label="回放视图" hidden>
+<button id="comparison" aria-controls="results">模型对比</button>
+<button id="warning" aria-controls="risk">突升预警 <span id="count"></span></button>
+</div>
+<div id="results" hidden>
+<div class="heading"><h2 id="title"></h2><span id="cutoff"></span></div>
+<aside class="readings"><div id="instant"></div>
+<div class="model-head"><span>模型</span><span>MAE</span><span>RMSE</span><span>实测覆盖</span></div>
+<div id="metrics"></div>
+<p id="insight"></p></aside>
+<div class="lab-panel"><div class="heading"><h2>PM2.5 浓度走势</h2><span>µg/m³ · 虚线为事后实测，缺测处留空</span></div>
+<div id="plot" role="img" aria-label="逐小时模型预测与实测对比，详细数值见下表"></div>
+<div class="scrubber">
+<button type="button" id="back-tick" aria-label="回看一小时">−1h</button>
+<input id="tick" type="range" min="0" value="0" step="1" aria-label="逐小时核对预测"/>
+<button type="button" id="next-tick" aria-label="前进一小时">+1h</button>
+</div>
+<div class="review-row"><span id="error-summary"></span><button id="review-error" hidden></button></div>
+<details id="hourly"><summary>逐小时预测与误差</summary>
+<div class="review-actions"><span>点时间定位 · µg/m³<small id="pan-hint" hidden>左右滑动查看更多模型 →</small></span><button id="find-hour">定位所选行</button></div>
+<div class="scroll"><table id="detail"></table></div></details></div>
+</div>
+<section id="risk" class="lab-panel" hidden>
+<div class="heading"><h2 id="risk-place"></h2><span>逐小时回放 · 实验预警</span></div>
+<div class="risk-line"><label for="asof">观测截至</label><button id="prev" aria-label="上一小时">‹</button><select id="asof"></select><button id="next" aria-label="下一小时">›</button><span id="current"></span></div>
+<div id="scores" aria-live="polite"></div>
+<p id="rule"></p>
+<h3>重点时刻</h3><p id="risk-note"></p>
+<div id="event-filter" aria-label="按事后结果筛选" role="group"></div><div id="alarms"></div>
+<details><summary>判定规则与历史表现</summary>
+<p>事后复核要求从观测时刻到目标时刻数据完整，首次达到高值后不能再跌破高值线。窗口外、缺测或暂停判断的信号不计入命中、漏报和误报。</p>
+<p>风险分数用于比较各自的触发阈值，不是发生概率。预警独立于上方零点预测，后续时刻的信号不能算作零点已知。时间均为北京时间。</p>
+<p>2024 年回测中，3 小时模型命中 16/35 次突升，误报 603 个城市小时。6 小时模型命中 18/41 次，误报 578 个城市小时。仅供历史分析，未接入对外通知。</p>
+</details>
+</section>
+</main>
+</body></html>

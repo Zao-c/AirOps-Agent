@@ -303,9 +303,19 @@ function updateTrace(result) {
     element("span", result.agent_evidence ? "Function Calling" : "确定性工作流"));
   timeline.replaceChildren();
   find("trace-empty").hidden = result.trace.length > 0;
+  const onlyTools = find("tools-only");
+  onlyTools.checked = false;
+  onlyTools.disabled = totalTools === 0;
+  onlyTools.onchange = () => {
+    Array.from(timeline.children).forEach((step,index) => {
+      step.hidden = onlyTools.checked && !result.trace[index].tools.length;
+    });
+  };
+  const maxDuration = Math.max(1, ...result.trace.map(node => node.duration_ms));
   for (const node of result.trace) {
     const step = element("li");
     const card = element("article", undefined, "step-card");
+    card.style.setProperty("--elapsed", (100 * node.duration_ms / maxDuration) + "%");
     const head = element("div", undefined, "step-head");
     const detail = node.detail;
     if (detail.decision) step.dataset.tone = "fair";
@@ -405,7 +415,7 @@ function updateEvidence(result, sources) {
   }
   const reflection = result.reflection;
   const review = reflection.review;
-  container.append(evidenceSection("Reflection 决策", [
+  container.append(evidenceSection("诊断与校准依据", [
     ["诊断", classifications[reflection.classification] || reflection.classification],
     ["决策", reviewLabels[review?.decision] || review?.decision || "历史记录"],
     ["理由", reviewReasons[review?.reason] || review?.reason || reflection.reason],
@@ -427,6 +437,24 @@ function updateEvidence(result, sources) {
   find("evidence-count").textContent = sources.size + " 条法规证据";
   const section = element("section", undefined, "evidence-section");
   section.append(element("h3", "法规与检索证据"));
+  if (sources.size) {
+    const input = element("input");
+    input.type = "search";
+    input.placeholder = "搜索条款编号、标题或正文";
+    input.setAttribute("aria-label", "搜索法规证据");
+    const status = element("p", "", "hint");
+    status.setAttribute("role","status");
+    input.oninput = () => {
+      const term = input.value.trim().toLowerCase();
+      let count = 0;
+      for (const card of section.querySelectorAll(".evidence-card")) {
+        card.hidden = !card.textContent.toLowerCase().includes(term);
+        if (!card.hidden) count++;
+      }
+      status.textContent = !term ? "" : count ? "匹配 " + count + " 条" : "本次证据中无匹配条款，请更换关键词。";
+    };
+    section.append(input,status);
+  }
   for (const item of sources.values()) {
     const card = element("details", undefined, "evidence-card");
     const meta = item.retrieval || {};
@@ -475,7 +503,36 @@ function updateForecastData(result) {
   holder.append(table);
 }
 
-function render(result) {
+// Keep only trace locators in memory. Restoring always goes back to the server.
+const recent = new Map();
+function rememberTrace(result, scenarioName) {
+  const id = result.trace_id;
+  if (!id) return;
+  const label = recent.get(id) || [scenarioName || "自选研判", result.city,
+    formatTime(result.timestamp, true), id.slice(0,8)].filter(Boolean).join(" · ");
+  recent.delete(id);
+  recent.set(id, label);
+  if (recent.size > 6) recent.delete(recent.keys().next().value);
+  find("recent").hidden = false;
+  find("recent-list").replaceChildren();
+  for (const [key,label] of [...recent].reverse()) {
+    const button = element("button", label);
+    button.type = "button";
+    button.title = key;
+    button.setAttribute("aria-current", String(key === id));
+    button.onclick = () => {
+      if (activeRequest) return;
+      find("trace-id").value = key;
+      traceForm.requestSubmit();
+    };
+    find("recent-list").append(button);
+  }
+}
+
+function render(result, scenarioName) {
+  document.querySelector(".situation").hidden=false;
+  find("intro").hidden=true;
+  document.body.classList.add("has-result");
   const ok = result.status === "ok";
   find("data-mode").textContent = result.data_mode === "synthetic" ? "合成数据演示 · 非真实观测" : "2024 年历史回放";
   find("forecast-title").replaceChildren(...(ok ? [result.city + " · "] : []),
@@ -493,6 +550,7 @@ function render(result) {
   updateEvidence(result, sources);
   updateForecastData(result);
   currentResult = result;
+  rememberTrace(result, scenarioName);
   find("export-result").disabled = false;
   find("result-identity").hidden = false;
   setText("result-identity", "Trace · " + result.trace_id);
@@ -500,6 +558,11 @@ function render(result) {
 }
 
 function setBusy(busy) {
+  for (const item of find("recent-list").children) item.disabled = busy;
+  find("quick-start").disabled = busy || !scenarioList.firstElementChild;
+  if(initialized && scenarioList.firstElementChild) {
+    find("quick-start").textContent = busy ? "正在研判…" : "运行"+scenarioList.querySelector("strong").textContent+" →";
+  }
   for (const button of [...scenarioList.querySelectorAll("button"), form.querySelector("[type=submit]"), traceForm.querySelector("button")]) {
     button.disabled = busy || !initialized;
   }
@@ -539,7 +602,9 @@ async function run(path, body, button, method = "POST") {
       ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     });
     if (activeRequest !== session) return;
-    render(result);
+    render(result, method === "GET" ? "历史研判" : button?.querySelector("strong")?.textContent);
+    if (method === "GET") find("report").scrollIntoView({block:"start"});
+    else if (matchMedia("(max-width: 720px)").matches) document.querySelector(".situation").scrollIntoView({block:"start"});
     scenarioList.querySelectorAll(".scenario").forEach(item => {
       item.setAttribute("aria-pressed", String(item === button));
     });
@@ -569,6 +634,7 @@ async function initialize() {
     const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const [scenarios, health] = await Promise.all([request("/api/scenarios", { signal }), request("/api/health", { signal })]);
     const synthetic = health.data_mode === "synthetic";
+    find("forecast-link").hidden = synthetic;
     if (health.model_available_from) {
       find("replay-range").textContent = "最早起报：" + formatTime(health.model_available_from) + "（北京时间）";
     }
@@ -593,11 +659,15 @@ async function initialize() {
       button.addEventListener("click", () => run("/api/scenarios/" + encodeURIComponent(scenario.id), null, button));
       scenarioList.append(button);
     }
+    const first = scenarioList.querySelector(".scenario");
+    find("quick-start").textContent = first ? "运行"+first.querySelector("strong").textContent+" →" : "暂无预设";
+    find("quick-start").onclick = () => first?.click();
     initialized = true;
     setText("request-note", "服务就绪，选择预设或提交自由研判。");
   } catch (error) {
     labelPrevious(error.message || "初始化异常，请刷新页面。", "moderate");
     setText("service-status", "连接异常 · 可刷新重试", "moderate");
+    find("quick-start").textContent = "连接异常，请刷新重试";
   } finally {
     setBusy(false);
   }

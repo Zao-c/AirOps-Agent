@@ -48,6 +48,13 @@ class APIError(HTTPException):
 def create_app(offline_mock=None, *, demo_dir=None):
     app = FastAPI(title="AirOps-Agent")
     app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+    if demo_dir is None:
+        from backend.comparison_api import router as comparison_router
+        app.include_router(comparison_router)
+
+        @app.get("/forecast", include_in_schema=False)
+        def forecast_lab():
+            return FileResponse(FRONTEND / "forecast.html")
 
     initialization_lock = Lock()
 

@@ -1,0 +1,80 @@
+/* Shared review surfaces. Keep data colour independent of warning severity. */
+:root { --readout:#91e8f3; --selected:#153743; --miss:#ff9fa7; --false:#ffd089; --depth:#0b1826; --target:40px; }
+.has-result .workspace .forecast-data {scroll-margin-top:var(--anchor)}
+.has-result .jump {background-color:#08121e}
+.has-result .workspace .controls #recent-list button {padding:8px;line-height:1.6}
+body.has-result { --anchor:68px }
+.has-result :is(.situation,.panel,h2,#trace-form,textarea) { scroll-margin-top:var(--anchor) }
+.has-result .jump { position:sticky;top:0;z-index:15;border-bottom:1px solid var(--border);padding:6px 0;margin-bottom:12px;gap:4px }
+.jump a { min-height:var(--target); display:grid;place-items:center }
+.jump a:focus-visible, .jump a:hover { color:var(--readout);background:var(--selected) }
+.review-actions,#event-filter { display:flex;gap:8px 16px;align-items:center;justify-content:space-between;flex-wrap:wrap;color:var(--muted);font-size:13px }
+.panel .review-actions { padding:6px 16px;border-block:1px solid var(--border);background:var(--depth) }
+.review-actions :is(a,label),.workspace details summary,#hourly summary { min-height:var(--target);display:flex;align-items:center;gap:8px;color:var(--readout);font-size:14px;cursor:pointer }
+.review-actions a { text-decoration:none }
+.review-actions a:hover { text-decoration:underline }
+.workspace summary::before,#hourly summary::before { content:'›';font:20px var(--mono);color:var(--readout) }
+.workspace details[open]>summary::before,#hourly[open]>summary::before { transform:rotate(90deg) }
+#tools-only { width:17px;height:17px;min-height:0;accent-color:var(--accent) }
+.workspace .briefing-body { line-height:1.85;padding:16px 20px;max-width:84ch }
+.briefing-body h3 { font-size:16px;margin-block:14px 6px }
+.briefing-body h3:first-child { margin-top:0 }
+#recent { margin-top:14px }
+#recent-list button { min-height:var(--target);display:block;width:100%;background:none;color:var(--text);border:none;border-bottom:1px solid var(--border);border-radius:0;font:12px var(--mono);text-align:left;overflow-wrap:anywhere }
+#recent-list button:is([aria-current=true],:hover) { background:var(--selected);color:var(--readout) }
+#recent-list button:disabled { opacity:.6 }
+#evidence { gap:18px;padding:18px }
+.evidence-section { border:none;background:none;padding:0 }
+.evidence-section:last-child { grid-column:1/-1 }
+.evidence-section h3 { font-size:15px;border-block-end:1px solid var(--border);padding-bottom:10px;color:#eaf6fe }
+.evidence-grid { gap:0 }
+.evidence-grid :is(dt,dd) { padding-block:7px;font-size:13px;border-bottom:1px solid #213142 }
+.evidence-grid dd { font-variant-numeric:tabular-nums }
+.evidence-section input { margin-bottom:8px;min-height:var(--target);max-width:480px }
+.evidence-card[open] { background:var(--depth);padding:0 14px 10px }
+.evidence-card pre { font-size:14px;line-height:1.8 }
+.timeline .step-card { background:linear-gradient(90deg,#56dfdd 0 var(--elapsed),var(--border) var(--elapsed)) no-repeat top left / 100% 2px,var(--depth);padding:14px }
+.step-head h3 { font-size:15px }
+.timeline .duration { color:var(--readout);font-size:14px }
+.timeline .step-reason,.trace-summary { font-size:13px }
+.table-scroll, .lab .scroll { isolation:isolate }
+:is(#detail,.table-scroll) tr > :first-child { position:sticky;left:0;background:var(--depth);z-index:1;border-right:1px solid var(--border) }
+:is(#detail,.table-scroll) thead th { z-index:2 }
+:is(#detail,.table-scroll) thead th:first-child { z-index:3 }
+.lab #detail td:first-child { padding:0 }
+.lab #detail button { border:0;background:transparent;color:var(--readout);font:13px var(--mono);min-height:var(--target) }
+.lab #detail tr[aria-current] td { background:var(--selected) }
+.lab #detail tr > :first-child { box-shadow:1px 0 var(--border) }
+.lab #detail th {white-space:pre-line;vertical-align:bottom}
+.lab #hourly .review-actions { margin-bottom:12px }
+.lab #pan-hint {display:block;color:var(--readout);font-size:12px}
+.lab #event-filter { justify-content:flex-start;gap:8px;margin-block:12px }
+.lab #event-filter button[aria-pressed=true] { background:var(--selected);color:var(--readout);border-color:var(--accent) }
+.lab #alarms { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(218px,100%),1fr));gap:2px;max-height:320px;overflow:auto }
+.lab #alarms button { min-height:var(--target);text-align:left;border-radius:2px;border-color:transparent;border-left:3px solid currentColor;font:13px var(--mono);padding-left:12px }
+#alarms button[data-outcome="漏报"] { color:var(--miss) }
+#alarms button[data-outcome="误报"] { color:var(--false) }
+#alarms button[data-outcome="命中"] { color:var(--readout) }
+.lab #alarms button[aria-pressed=true] { background:var(--selected);outline:1px solid var(--accent);outline-offset:-2px }
+@media(min-width:1040px){
+ #evidence { grid-template-columns:1fr 1fr }
+}
+@media(max-width:720px){
+ :root { --target:44px }
+ .has-result .jump { gap:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr)) }
+ .has-result .jump a { padding:0;font-size:13px }
+ .review-actions { gap:4px 12px }
+ .workspace .briefing-body,#evidence { padding:12px }
+ .workspace pre { white-space:pre-wrap;overflow-wrap:anywhere }
+ .lab #detail th,.lab #detail td { padding:7px }
+ .lab #detail button { padding-inline:6px }
+ .lab #hourly .scroll { container-type:inline-size;scroll-snap-type:x proximity;scroll-padding-left:94px }
+ .lab #detail { --field:calc((100cqw - 94px)/3);border-collapse:separate;border-spacing:0 }
+ .lab #detail tr>:first-child {width:94px;min-width:94px}
+ .lab #detail tr>:not(:first-child) {min-width:var(--field);scroll-snap-align:none start}
+ .lab #detail th {font-size:12px;padding-inline:4px}
+ @container (max-width:320px){
+   .lab #detail { --field:calc((100cqw - 94px)/2) }
+ }
+ .lab #event-filter button { font-size:13px;flex:auto;padding-inline:8px }
+}

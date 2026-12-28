@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>河南省空气质量研判 · AirOps-Agent</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/monitor.css">
+  <link rel="stylesheet" href="/static/review.css">
   <script src="/static/vendor/dist/echarts.min.js" defer></script>
   <script src="/static/dashboard.js" defer></script>
 </head>
@@ -12,16 +14,21 @@
   <header class="masthead">
     <div class="station">
       <span class="station-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <div><p class="station-name">AirOps-Agent</p><h1>河南省空气质量研判</h1></div>
+      <div><p class="station-name">AirOps</p><h1>河南省空气质量研判</h1></div>
     </div>
     <div class="mast-meta">
+      <a id="forecast-link" href="/forecast">模型对比与突升预警 ↗</a>
       <span id="data-mode">2024 年历史回放 / 18 城</span>
       <span id="service-status" class="signal" role="status">连接中</span>
     </div>
   </header>
 
   <main>
-    <section class="situation" aria-label="态势监测">
+    <nav class="jump" aria-label="研判快捷操作">
+      <a href="#forecast-title">趋势</a><a href="#report">简报</a><a href="#evidence-panel">证据</a><a href="#trace-title">轨迹</a>
+      <a href="#trace-form">历史</a><a href="#controls-title">场景</a><a href="#query">提问</a>
+    </nav>
+    <section class="situation" aria-label="态势监测" hidden>
       <dl class="kpis">
         <div><dt>目标城市</dt><dd id="city">—</dd><dd id="issued" class="metric-note mono">—</dd></div>
         <div><dt>最新实测 <span class="mono">PM2.5</span></dt><dd><span id="observed" class="mono">—</span> <small>µg/m³</small></dd><dd id="observed-time" class="metric-note mono">—</dd></div>
@@ -33,10 +40,10 @@
 
     <div class="workspace">
       <aside class="panel controls" aria-labelledby="controls-title">
-        <div class="panel-head"><h2 id="controls-title">研判任务</h2></div>
+        <div class="panel-head"><h2 id="controls-title">预设场景</h2></div>
         <div id="scenarios" class="scenarios" aria-label="预设回放"></div>
         <form id="query-form">
-          <label for="query">自由研判</label>
+          <label for="query">想查看哪个城市、哪个时段？</label>
           <p id="replay-range" class="chart-note" aria-live="polite"></p>
           <textarea id="query" aria-describedby="replay-range" maxlength="1000" required placeholder="预测洛阳 2024-12-20 08:00 未来 24 小时 PM2.5"></textarea>
           <details class="task-parameters">
@@ -59,6 +66,7 @@
           <label for="trace-id">恢复历史轨迹</label>
           <input id="trace-id" type="text" required maxlength="64" placeholder="输入 trace_id" autocomplete="off" spellcheck="false">
           <button type="submit" class="secondary">读取轨迹</button>
+          <div id="recent" hidden><p>本页最近记录</p><div id="recent-list"></div></div>
         </form>
       </aside>
 
@@ -76,17 +84,25 @@
             <li id="fault-key" hidden><i class="key fault"></i>故障点</li>
             <li><i class="key limit"></i><span class="mono">75</span> 日均参考</li>
           </ul>
-          <div id="chart" role="img" aria-label="历史实测、模型预测与二级日均限值参考线"></div>
-          <details id="forecast-data" class="forecast-data" hidden><summary>查看逐小时预测数据</summary><div id="forecast-table" class="table-scroll"></div></details>
+          <div class="chart-area">
+            <div id="chart" role="img" aria-label="历史实测、模型预测与二级日均限值参考线"></div>
+            <div id="intro">
+              <h2>历史回放</h2>
+              <p>选择已知场景，或输入城市、起报时间和预测时长。</p>
+              <div><button id="quick-start" disabled>载入预设中…</button><a href="#query">输入自己的问题</a></div>
+            </div>
+          </div>
+          <details id="forecast-data" class="forecast-data" hidden><summary>逐小时预测 · µg/m³</summary><div id="forecast-table" class="table-scroll"></div></details>
           <p id="chart-note" class="chart-note">红虚线为 2024 历史回放口径：GB 3095—2012 二级 PM2.5 日均限值 <span class="mono">75 µg/m³</span>，小时曲线用于趋势对照。</p>
         </article>
 
-        <article class="panel briefing">
+        <article class="panel briefing" id="report">
           <div class="panel-head"><h2>研判简报</h2><button id="export-result" class="secondary compact" type="button" disabled>导出 JSON</button></div>
           <p id="result-identity" class="result-identity mono" hidden></p>
           <div id="briefing" class="briefing-body"><p>选择预设场景，或输入城市与预测时段。</p></div>
+          <div class="review-actions"><a href="#evidence-panel">核对模型与条款 ↓</a><a href="#trace-title">追溯工具执行 ↓</a></div>
         </article>
-        <article class="panel evidence-panel">
+        <article class="panel evidence-panel" id="evidence-panel">
           <div class="panel-head"><h2>证据工作区</h2><span id="evidence-count" class="mono hint"></span></div>
           <div id="evidence" class="evidence-body"><p class="hint">完成研判后展示诊断决策、模型与法规证据。</p></div>
         </article>
@@ -95,6 +111,7 @@
       <aside class="panel trace" aria-labelledby="trace-title">
         <div class="panel-head"><h2 id="trace-title">推理轨迹</h2><span id="time-total" class="mono"></span></div>
         <div id="trace-summary" class="trace-summary" hidden></div>
+        <div class="review-actions"><label><input id="tools-only" type="checkbox">只看工具调用</label><a href="#trace-form">找回历史记录</a></div>
         <ol id="timeline" class="timeline"></ol>
         <p id="trace-empty" class="empty">运行后显示各步骤的判断、工具和耗时。</p>
         <div class="aqi-scale" aria-label="AQI 六级色标">
