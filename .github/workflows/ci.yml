@@ -54,7 +54,7 @@ jobs:
         run: python -m eval.check_calibration_mutations
       - name: Save public retrieval evaluation
         if: matrix.os == 'ubuntu-24.04'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rag-evaluation-${{ matrix.python }}
           path: artifacts/rag_eval/*.json
