@@ -85,7 +85,7 @@ def test_workbench_real_replay_trace_and_request_lifecycle(server):
         expect(page.locator("#forecast-table tbody tr")).to_have_count(24)
         # Restore the first result, with the original version and forecast.
         page.locator("#trace-id").fill(trace)
-        page.locator("#trace-form button").click()
+        page.locator('#trace-form button[type="submit"]').click()
         expect(page.locator("#request-note")).to_contain_text("已恢复")
         expect(page.locator("#route")).to_have_text("常规")
         expect(page.locator("#forecast-table tbody tr")).to_have_count(48)
