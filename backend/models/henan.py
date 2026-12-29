@@ -5,7 +5,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from backend.models.features import FeatureStore
-from scripts.prepare_data import BEAUFORT_SPEED, WEATHER
+
+WEATHER = {
+    "temp": "temperature_2m",
+    "humi": "relative_humidity_2m",
+    "windlevel": "wind_level",
+    "windangle": "wind_direction_10m",
+    "winddirection": "wind_direction_text",
+    "rain": "precipitation",
+}
+BEAUFORT_SPEED = dict(
+    enumerate((0.1, 0.9, 2.45, 4.4, 6.7, 9.35, 12.3, 15.5, 18.95, 22.6, 26.45, 30.55, 32.7))
+)
 
 GEO = {
     "安阳": (36.1, 114.3, 78),

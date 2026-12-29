@@ -61,7 +61,7 @@ def test_workbench_real_replay_trace_and_request_lifecycle(server):
         expect(page.locator("#status")).to_have_text("研判完成", timeout=60000)
         expect(page.locator("#timeline > li")).to_have_count(4)
         expect(page.locator("#evidence")).to_contain_text("LightGBM")
-        expect(page.locator("#evidence")).to_contain_text("Reflection 决策")
+        expect(page.locator("#evidence")).to_contain_text("诊断与校准依据")
         expect(page.locator("#forecast-data")).to_be_visible()
         page.locator("#forecast-data summary").click()
         expect(page.locator("#forecast-table tbody tr")).to_have_count(48)
